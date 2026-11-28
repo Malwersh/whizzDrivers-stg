@@ -93,12 +93,26 @@ class WalletFundingService {
             : _client.post(uri, headers: headers, body: jsonEncode(body)))
         .timeout(const Duration(seconds: 25));
     await _access();
-    final data =
-        jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>;
+    Map<String, dynamic> data;
+    try {
+      data = jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>;
+    } on FormatException {
+      throw FundingRejected('INVALID_RESPONSE', 'تعذر الاتصال بخدمة شحن المحفظة.');
+    } on TypeError {
+      throw FundingRejected('INVALID_RESPONSE', 'تعذر الاتصال بخدمة شحن المحفظة.');
+    }
     if (response.statusCode < 200 || response.statusCode >= 300) {
       final error = data['error'] is Map ? data['error'] as Map : data;
-      throw FundingRejected('${error['code'] ?? response.statusCode}',
-          '${error['message'] ?? 'تعذر تأكيد النتيجة. حدّث طلبات الشحن قبل إعادة المحاولة.'}');
+      final message = error['message'];
+      final publicMessage = message is String &&
+          message.length <= 240 &&
+          RegExp(r'[؀-ۿ]').hasMatch(message);
+      throw FundingRejected(
+        '${error['code'] ?? response.statusCode}',
+        publicMessage
+            ? message
+            : 'تعذر الاتصال بخدمة شحن المحفظة. حدّث الصفحة وأعد المحاولة.',
+      );
     }
     return Map<String, dynamic>.from(data['data'] ?? data);
   }

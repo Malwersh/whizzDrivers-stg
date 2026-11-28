@@ -399,7 +399,8 @@ class WebSocketService extends ChangeNotifier {
             cancelOnError: false,
           );
 
-          debugPrint('✅ Standard WebSocket channel created');
+          await _channel!.ready.timeout(const Duration(seconds: 12));
+          debugPrint('✅ Standard WebSocket channel opened');
         }
       } catch (connectError) {
         debugPrint('❌ WebSocket connect error: $connectError');

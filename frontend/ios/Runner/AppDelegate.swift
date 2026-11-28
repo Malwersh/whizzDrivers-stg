@@ -66,7 +66,7 @@ public class NativeWebSocketPlugin: NSObject, FlutterPlugin {
             return
         }
         
-        disconnect { _ in }
+        cancelSocket()
         
         let config = URLSessionConfiguration.default
         config.timeoutIntervalForRequest = 30
@@ -81,10 +81,6 @@ public class NativeWebSocketPlugin: NSObject, FlutterPlugin {
         webSocketTask?.resume()
         
         print("✅ [Native] WebSocket task created and resumed")
-        
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
-            self?.eventSink?(["type": "connected", "timestamp": Date().timeIntervalSince1970])
-        }
         
         result(true)
     }
@@ -110,19 +106,27 @@ public class NativeWebSocketPlugin: NSObject, FlutterPlugin {
     private func disconnect(result: @escaping FlutterResult) {
         print("🔌 [Native] Disconnecting...")
         
-        webSocketTask?.cancel(with: .goingAway, reason: nil)
-        webSocketTask = nil
-        urlSession?.invalidateAndCancel()
-        urlSession = nil
-        
+        cancelSocket()
+
         eventSink?(["type": "disconnected", "timestamp": Date().timeIntervalSince1970])
         
         result(true)
     }
     
+    private func cancelSocket() {
+        let task = webSocketTask
+        let session = urlSession
+        webSocketTask = nil
+        urlSession = nil
+        task?.cancel(with: .goingAway, reason: nil)
+        session?.invalidateAndCancel()
+    }
+
     private func receiveMessage() {
-        webSocketTask?.receive { [weak self] result in
+        guard let task = webSocketTask else { return }
+        task.receive { [weak self] result in
             DispatchQueue.main.async {
+                guard self?.webSocketTask === task else { return }
                 switch result {
                 case .success(let message):
                     switch message {
@@ -166,6 +170,7 @@ extension NativeWebSocketPlugin: URLSessionWebSocketDelegate {
     public func urlSession(_ session: URLSession, webSocketTask: URLSessionWebSocketTask, didOpenWithProtocol protocol: String?) {
         print("✅ [Native] WebSocket opened")
         DispatchQueue.main.async { [weak self] in
+            guard self?.webSocketTask === webSocketTask else { return }
             self?.eventSink?(["type": "opened", "timestamp": Date().timeIntervalSince1970])
         }
     }
@@ -173,6 +178,7 @@ extension NativeWebSocketPlugin: URLSessionWebSocketDelegate {
     public func urlSession(_ session: URLSession, webSocketTask: URLSessionWebSocketTask, didCloseWith closeCode: URLSessionWebSocketTask.CloseCode, reason: Data?) {
         print("🔌 [Native] WebSocket closed")
         DispatchQueue.main.async { [weak self] in
+            guard self?.webSocketTask === webSocketTask else { return }
             self?.eventSink?(["type": "closed", "code": closeCode.rawValue, "timestamp": Date().timeIntervalSince1970])
         }
     }
