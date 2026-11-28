@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import '../../../services/wallet_funding_service.dart';
+import '../../../config/environment.dart';
 
 class TopupScreen extends StatefulWidget {
   const TopupScreen({super.key, this.service});
@@ -62,6 +63,9 @@ class _TopupScreenState extends State<TopupScreen> with WidgetsBindingObserver {
     }
   }
 
+  bool get _manualRoutesAvailable =>
+      !Environment.isProduction || _config?['driverManualFunding'] == true;
+
   Future<void> _load({bool silent = false}) async {
     if (_loading || _sessionChanged) return;
     _loading = true;
@@ -70,10 +74,16 @@ class _TopupScreenState extends State<TopupScreen> with WidgetsBindingObserver {
       await _funding.initialize();
       final wasPending = _funding.hasPending;
       final config = await _call('/wallet/funding/config');
-      final requests = await _funding.history();
+      if (mounted) setState(() => _config = config);
+      final requests =
+          !Environment.isProduction || config['driverManualFunding'] == true
+              ? await _funding.history()
+              : <Map<String, dynamic>>[];
       Map<String, dynamic>? sandbox;
       try {
-        sandbox = await _call('/wallet/funding/sandbox/config');
+        if (!Environment.isProduction) {
+          sandbox = await _call('/wallet/funding/sandbox/config');
+        }
       } on FundingSessionChanged {
         rethrow;
       } catch (_) {/* Optional test features stay hidden when unavailable. */}
@@ -209,7 +219,7 @@ class _TopupScreenState extends State<TopupScreen> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     final manual = (_config?['manual'] ?? {}) as Map;
-    final enabled = manual['enabled'] == true;
+    final enabled = _manualRoutesAvailable && manual['enabled'] == true;
     return Directionality(
         textDirection: TextDirection.rtl,
         child: Scaffold(
@@ -228,8 +238,11 @@ class _TopupScreenState extends State<TopupScreen> with WidgetsBindingObserver {
                     title: Text('تحويل زين كاش ورفع الوصل'),
                     subtitle: Text('يُضاف الرصيد بعد مراجعة المدير')),
                 if (!enabled && !_funding.hasPending && !_sessionChanged)
-                  const Text(
-                      'التحويل غير متاح حالياً. لم تُفعّل بيانات المستلم بعد.'),
+                  Text(!_manualRoutesAvailable
+                      ? 'إرسال طلب الشحن ورفع الوصل غير متاحين في هذه النسخة حاليًا.'
+                      : _config == null
+                          ? 'إعدادات التحويل غير متاحة الآن.'
+                          : 'التحويل غير متاح حالياً. لم تُفعّل بيانات المستلم بعد.'),
                 if (_funding.hasPending && !_sessionChanged) ...[
                   Card(
                       color: const Color(0xFFF1F5FA),
@@ -251,7 +264,9 @@ class _TopupScreenState extends State<TopupScreen> with WidgetsBindingObserver {
                                     onPressed: _busy ? null : _load,
                                     child: const Text('تحديث طلبات الشحن')),
                                 FilledButton(
-                                    onPressed: _busy ? null : _sendPending,
+                                    onPressed: _busy || !_manualRoutesAvailable
+                                        ? null
+                                        : _sendPending,
                                     child:
                                         const Text('إعادة إرسال الطلب نفسه')),
                               ]))),
@@ -311,16 +326,23 @@ class _TopupScreenState extends State<TopupScreen> with WidgetsBindingObserver {
                 ],
                 const Divider(),
                 ListTile(
-                    enabled: !_sessionChanged && !_funding.hasPending && !_busy,
+                    enabled: !Environment.isProduction &&
+                        !_sessionChanged &&
+                        !_funding.hasPending &&
+                        !_busy,
                     leading: const Icon(Icons.payment),
                     title: const Text('الدفع المباشر بزين كاش'),
-                    subtitle: const Text('الدفع الآمن ومتابعة عمليات البوابة'),
+                    subtitle: Text(Environment.isProduction
+                        ? 'غير متاح في الإنتاج حاليًا'
+                        : 'الدفع الآمن ومتابعة عمليات البوابة'),
                     trailing: const Icon(Icons.chevron_left),
-                    onTap: () async {
-                      await Navigator.of(context).push(MaterialPageRoute(
-                          builder: (_) => const ZaincashPaymentScreen()));
-                      if (mounted) _load();
-                    }),
+                    onTap: Environment.isProduction
+                        ? null
+                        : () async {
+                            await Navigator.of(context).push(MaterialPageRoute(
+                                builder: (_) => const ZaincashPaymentScreen()));
+                            if (mounted) _load();
+                          }),
                 const ListTile(
                     enabled: false,
                     leading: Icon(Icons.credit_card),
@@ -331,7 +353,9 @@ class _TopupScreenState extends State<TopupScreen> with WidgetsBindingObserver {
                 const Text('أحدث طلبات الشحن',
                     style:
                         TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
-                if (_requests.isEmpty && _error == null && !_busy)
+                if (!_manualRoutesAvailable)
+                  const Text('سجل طلبات الشحن غير متاح في هذه النسخة حاليًا.')
+                else if (_requests.isEmpty && _error == null && !_busy)
                   const Text('لا توجد طلبات شحن ضمن النتائج المتاحة'),
                 if (_funding.historyCursor != null)
                   OutlinedButton(
