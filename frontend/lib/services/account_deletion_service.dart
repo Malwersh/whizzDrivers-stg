@@ -8,9 +8,11 @@ import 'cognito_token_service.dart';
 class AccountDeletionService {
   static const _stagingBase =
       'https://77j15qyukg.execute-api.us-east-1.amazonaws.com/staging';
+  static const _productionBase =
+      'https://t7vkob3b7c.execute-api.us-east-1.amazonaws.com/production';
   static const _configuredBase = String.fromEnvironment(
     'ACCOUNT_DELETION_API_URL',
-    defaultValue: _stagingBase,
+    defaultValue: Environment.isProduction ? _productionBase : _stagingBase,
   );
 
   static Uri _endpoint(String path) {

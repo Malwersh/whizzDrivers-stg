@@ -31,6 +31,10 @@ class NativeWebSocketChannel {
   
   /// Connect to WebSocket
   Future<void> connect(String url, {Map<String, String> headers = const {}}) async {
+    final opened = Completer<void>();
+    void failOpening(Object error) {
+      if (!opened.isCompleted) opened.completeError(error);
+    }
     try {
       print('🔌 [Native Channel] Connecting to: $url');
       
@@ -51,10 +55,10 @@ class NativeWebSocketChannel {
             print('📨 [Native Channel] Event type: $type');
             
             switch (type) {
-              case 'connected':
               case 'opened':
                 print('✅ [Native Channel] Connected');
                 _isConnected = true;
+                if (!opened.isCompleted) opened.complete();
                 break;
                 
               case 'message':
@@ -75,6 +79,7 @@ class NativeWebSocketChannel {
                 final message = event['message'] as String?;
                 print('❌ [Native Channel] Error: $message');
                 _errorController?.add(message ?? 'Unknown error');
+                failOpening(StateError(message ?? 'Native WebSocket error'));
                 _isConnected = false;
                 break;
                 
@@ -82,6 +87,7 @@ class NativeWebSocketChannel {
               case 'disconnected':
                 print('🔌 [Native Channel] Disconnected - closeCode: ${event['code']}');
                 _isConnected = false;
+                failOpening(StateError('Native WebSocket closed before opening'));
                 // ✅ FIX: Close the stream to trigger onDone handler in websocket_service
                 _messageController?.close();
                 _messageController = null;
@@ -95,22 +101,24 @@ class NativeWebSocketChannel {
         onError: (error) {
           print('❌ [Native Channel] Stream error: $error');
           _errorController?.add(error.toString());
+          failOpening(error);
           _isConnected = false;
         },
       );
       
-      // Call native connect method
-      final result = await _methodChannel.invokeMethod('connect', {'url': url, 'headers': headers});
-      
-      if (result == true) {
-        print('✅ [Native Channel] Connect method returned success');
-      } else {
-        throw Exception('Native connect returned false');
-      }
-      
+      await Future.wait<void>([
+        opened.future.timeout(const Duration(seconds: 12)),
+        _methodChannel.invokeMethod<bool>('connect', {
+          'url': url,
+          'headers': headers,
+        }).then((accepted) {
+          if (accepted != true) throw StateError('Native connect returned false');
+        }),
+      ], eagerError: true);
+
     } catch (e) {
       print('❌ [Native Channel] Connect failed: $e');
-      _isConnected = false;
+      await disconnect();
       rethrow;
     }
   }
