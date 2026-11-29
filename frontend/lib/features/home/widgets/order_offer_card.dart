@@ -217,7 +217,7 @@ class _OrderOfferCardState extends ConsumerState<OrderOfferCard>
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
                       // Driver compensation is separate from cash collection.
-                      const Text('أجرة التوصيل',
+                      const Text('إجمالي مستحق السائق',
                           style: TextStyle(
                               fontSize: 14, color: AppColors.secondary)),
                       const SizedBox(width: 8),
@@ -234,6 +234,22 @@ class _OrderOfferCardState extends ConsumerState<OrderOfferCard>
                   ),
 
                   const SizedBox(height: 4),
+
+                  if (widget.offer.tip > 0)
+                    Wrap(
+                      spacing: 12,
+                      runSpacing: 4,
+                      children: [
+                        Text(
+                          'أجرة التوصيل ${widget.offer.deliveryFee.toStringAsFixed(0)} ${widget.offer.currency}',
+                          style: const TextStyle(color: AppColors.secondary),
+                        ),
+                        Text(
+                          'الإكرامية ${widget.offer.tip.toStringAsFixed(0)} ${widget.offer.currency}',
+                          style: const TextStyle(color: AppColors.secondary),
+                        ),
+                      ],
+                    ),
 
                   // Trip details
                   Text(

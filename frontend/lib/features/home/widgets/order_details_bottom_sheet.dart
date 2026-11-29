@@ -95,7 +95,7 @@ class OrderDetailsBottomSheet extends StatelessWidget {
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
                             const Text(
-                              'أجرة التوصيل',
+                              'إجمالي مستحق السائق',
                               style: TextStyle(
                                 fontSize: 16,
                                 fontWeight: FontWeight.w600,
@@ -133,7 +133,7 @@ class OrderDetailsBottomSheet extends StatelessWidget {
 
                         // الإكرامية - دائماً تُعرض
                         _buildEarningsRow(
-                          'الإكرامية (tip)',
+                          'الإكرامية',
                           offer.tip > 0
                               ? '+${offer.tip.toStringAsFixed(0)} ${offer.currency}'
                               : '0 ${offer.currency}',
