@@ -9,6 +9,7 @@ DriverProfile profile({bool rated = false}) => DriverProfile.fromJson({
       'city': 'النجف',
       'phone': '+9647800000000',
       'status': 'APPROVED',
+      'createdAt': '2026-10-12T00:00:00.000Z',
       'nationalId': 'PENDING',
       'licenseNumber': 'PENDING',
       'rating': 5.0,
@@ -28,12 +29,14 @@ void main() {
     expect(find.text('—'), findsOneWidget);
     expect(find.text('0.0'), findsNothing);
     expect(find.text('PENDING'), findsNothing);
+    await tester.scrollUntilVisible(find.text('تاريخ الانضمام'), 100);
+    expect(find.text('12/10/2026'), findsOneWidget);
     await tester.scrollUntilVisible(find.text('الوثائق المطلوبة'), 250);
     expect(find.text('لم تُرفع الوثيقة'), findsWidgets);
     expect(find.text('مرفوعة · معتمدة'), findsNothing);
     expect(tester.takeException(), isNull);
   });
-  testWidgets('verified rating, responsive layout and save failure',
+  testWidgets('verified rating, responsive layout and reviewed identity',
       (tester) async {
     tester.view.physicalSize = const Size(320, 900);
     tester.view.devicePixelRatio = 1;
@@ -45,23 +48,13 @@ void main() {
                 .copyWith(textScaler: const TextScaler.linear(1.6)),
             child: child!),
         home: AccountDetailsScreen(
-            loadProfile: () async => profile(rated: true),
-            saveProfile: (_) async => false)));
+            loadProfile: () async => profile(rated: true))));
     await tester.pumpAndSettle();
     expect(find.text('4.5'), findsOneWidget);
     expect(find.text('عدد التقييمات: 2'), findsOneWidget);
     expect(tester.takeException(), isNull);
-    await tester.tap(find.text('تعديل'));
-    await tester.pumpAndSettle();
-    await tester.scrollUntilVisible(find.text('حفظ التعديلات'), 200,
-        scrollable: find.byType(Scrollable).first);
-    await tester.ensureVisible(find.text('حفظ التعديلات'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('حفظ التعديلات'));
-    await tester.pumpAndSettle();
-    expect(find.text('تعذر حفظ التعديلات. حاول مرة أخرى.'), findsOneWidget);
-    expect(find.text('إلغاء'), findsOneWidget);
-    expect(tester.takeException(), isNull);
+    expect(find.text('تعديل'), findsNothing);
+    expect(find.byType(TextField), findsNothing);
   });
   testWidgets('load failure offers retry', (tester) async {
     await tester.pumpWidget(

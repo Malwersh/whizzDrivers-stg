@@ -387,6 +387,15 @@ class _HeadingToCustomerScreenState
                     const SizedBox(height: 16),
                     _stop(Icons.location_on_outlined, 'نقطة التسليم',
                         _order.customerName, _order.customerAddress),
+                    if (_order.deliveryInstructions?.isNotEmpty == true)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 12),
+                        child: Text(
+                          'ملاحظة التوصيل: ${_order.deliveryInstructions}',
+                          style: const TextStyle(
+                              color: TripStyle.ink, height: 1.6),
+                        ),
+                      ),
                     if (_hasUsefulLandmark)
                       Padding(
                           padding: const EdgeInsets.only(top: 12),

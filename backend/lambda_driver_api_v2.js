@@ -1324,10 +1324,31 @@ async function getDriverProfile(username, fallbackDriverIds, accessToken, header
 
     const performance=process.env.DRIVER_PERFORMANCE_SNAPSHOT_READS_ENABLED==='true'?await require('./driver-performance-snapshot').readSnapshot({db:dynamodb,GetCommand,driverId:username,includeDetails:false}):null;
     const view=performance?{...profile,customerRating:performance.ratingAllTime?.average??null,customerRatingCount:performance.ratingAllTime?.count??0,performanceProjection:performance.projection}:profile;
+    const {pendingProfilePhotoUrl,approvedProfilePhotoUrl,personalDocumentReview,nameChangeRequest,...safeView}=view;
+    const review=personalDocumentReview?.profilePhoto;
+    const photoReviewStatus=pendingProfilePhotoUrl
+      ? review?.documentUrl===pendingProfilePhotoUrl ? review.status : 'PENDING_REVIEW'
+      : null;
+    const prefix='s3://'+DRIVER_DOCUMENTS_BUCKET+'/drivers/'+username+'/profile_selfie/';
+    if(typeof approvedProfilePhotoUrl==='string'&&approvedProfilePhotoUrl.startsWith(prefix)){
+      try{
+        const object=await s3.send(new GetObjectCommand({Bucket:DRIVER_DOCUMENTS_BUCKET,Key:approvedProfilePhotoUrl.slice(('s3://'+DRIVER_DOCUMENTS_BUCKET+'/').length)}));
+        if(['image/jpeg','image/png'].includes(object.ContentType)&&object.ContentLength>0&&object.ContentLength<=2*1024*1024){
+          const bytes=await object.Body.transformToByteArray();
+          safeView.profilePhoto='data:'+object.ContentType+';base64,'+Buffer.from(bytes).toString('base64');
+        }
+      }catch{console.warn('Approved driver photo is unavailable');}
+    }
+    const {profilePhoto:privateReview,...otherReviews}=personalDocumentReview||{};
     return {
       statusCode: 200,
       headers,
-      body: JSON.stringify({ data: { ...view,
+      body: JSON.stringify({ data: { ...safeView,
+        ...(personalDocumentReview?{personalDocumentReview:otherReviews}:{}),
+        hasApprovedProfilePhoto:!!approvedProfilePhotoUrl,photoReviewStatus,
+        canRequestNameChange:process.env.DRIVER_NAME_CHANGE_REQUESTS_ENABLED==='true'&&isDriverApproved(profile),
+        ...(nameChangeRequest?{nameChangeRequest:{id:nameChangeRequest.id,status:nameChangeRequest.status,
+          proposedName:nameChangeRequest.proposedName,submittedAt:nameChangeRequest.submittedAt}}:{}),
         ...(profile.vehicleRegistry?{
           drivingLicenseStatus:require('./driver-vehicles-308').documentStatus(profile.personalDocumentReview?.drivingLicense,profile.drivingLicenseUrl),
           nationalIdStatus:require('./driver-vehicles-308').documentStatus(profile.personalDocumentReview?.nationalId,profile.nationalIdUrl),
@@ -1450,6 +1471,16 @@ async function updateDriverProfile(username, fallbackDriverIds, accessToken, bod
     // Ensure profile exists (migrate from old key, or create skeleton) so profile setup can proceed.
     await ensureProfileExists(username, fallbackDriverIds, accessToken);
     const existingProfile = await getDriverProfileItem(username);
+    const reviewedIdentityFields = ['name', 'phoneNumber', 'nationalId',
+      'nationalIdUrl', 'licenseNumber', 'drivingLicenseUrl'];
+    if (isDriverApproved(existingProfile) &&
+        reviewedIdentityFields.some(field => body[field] !== undefined &&
+          body[field] !== existingProfile[field])) {
+      return {statusCode:409, headers, body:JSON.stringify({
+        code:'USE_REVIEWED_PROFILE_MANAGEMENT',
+        message:'تعديل بيانات الهوية المعتمدة يتطلب مراجعة الإدارة.',
+      })};
+    }
     let registrationLegal=null;
 
     console.log('📝 Update profile received body:', JSON.stringify(body, null, 2));
@@ -1457,6 +1488,12 @@ async function updateDriverProfile(username, fallbackDriverIds, accessToken, bod
     const now = new Date().toISOString();
     
     if (body.profileSchemaVersion === 2) {
+      if (process.env.DRIVER_APPROVED_PHOTO_REQUIRED === 'true' &&
+          !existingProfile?.pendingProfilePhotoUrl && !existingProfile?.approvedProfilePhotoUrl) {
+        return {statusCode:409,headers,body:JSON.stringify({
+          code:'DRIVER_PROFILE_PHOTO_REQUIRED',message:'التقط صورة شخصية قبل إرسال التسجيل.'
+        })};
+      }
       try {
         body = validateRegistration(body, await loadRegistrationOptions());
         const prefix = `s3://${DRIVER_DOCUMENTS_BUCKET}/drivers/${username}/`;
@@ -1721,18 +1758,58 @@ async function uploadDriverDocument(username, fallbackDriverIds, accessToken, bo
 
     const now = new Date().toISOString();
     const safeFileName = String(fileName).replace(/[^a-zA-Z0-9._-]/g, '_');
-    if (!['driving_license','registration_paper','national_id'].includes(documentType)) throw new Error('Invalid document type');
+    if (!['driving_license','registration_paper','national_id','profile_selfie','name_change_evidence'].includes(documentType)) throw new Error('Invalid document type');
     if (body.vehicleId !== undefined && (documentType !== 'registration_paper' || typeof body.vehicleId !== 'string' || !/^[A-Za-z0-9_-]{1,80}$/.test(body.vehicleId))) {
       return {statusCode:400,headers,body:JSON.stringify({error:'VEHICLE_DATA_INVALID'})};
     }
     const ownerProfile = await getDriverProfileItem(username);
+    if (documentType === 'name_change_evidence') {
+      const error = (statusCode, code) => ({statusCode, headers, body:JSON.stringify({code})});
+      if (process.env.DRIVER_NAME_CHANGE_REQUESTS_ENABLED !== 'true') return error(409,'NAME_CHANGE_UNAVAILABLE');
+      if (!isDriverApproved(ownerProfile)) return error(409,'DRIVER_ACCOUNT_NOT_APPROVED');
+      if (ownerProfile.nameChangeRequest?.status === 'PENDING_REVIEW') return error(409,'NAME_CHANGE_ALREADY_PENDING');
+      const proposedName = typeof body.proposedName === 'string' ? body.proposedName.trim().normalize('NFC') : '';
+      if (!proposedName || proposedName.length > 100 || /[\p{Cc}\p{Cf}]/u.test(proposedName) ||
+          proposedName === String(ownerProfile.name || ownerProfile.fullName || '').trim().normalize('NFC')) {
+        return error(400,'INVALID_PROPOSED_NAME');
+      }
+      if (typeof fileData !== 'string' || fileData.length > 5600000 ||
+          fileData.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(fileData)) return error(400,'INVALID_DOCUMENT');
+      const bytes = Buffer.from(fileData,'base64');
+      const extension = contentType === 'image/png' && bytes.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])) ? 'png'
+        : contentType === 'image/jpeg' && bytes[0]===255 && bytes[1]===216 && bytes[2]===255 ? 'jpg'
+        : contentType === 'application/pdf' && bytes.subarray(0,5).toString()==='%PDF-' ? 'pdf' : null;
+      if (!extension || bytes.length < 8 || bytes.length > 4*1024*1024) return error(400,'INVALID_DOCUMENT');
+      const id=crypto.randomUUID();
+      const key='drivers/'+username+'/name_change_evidence/'+id+'.'+extension;
+      await s3.send(new PutObjectCommand({Bucket:DRIVER_DOCUMENTS_BUCKET,Key:key,Body:bytes,ContentType:contentType}));
+      const request={id,status:'PENDING_REVIEW',proposedName,evidenceUrl:'s3://'+DRIVER_DOCUMENTS_BUCKET+'/'+key,submittedAt:now};
+      const vehicleReview=require('./driver-vehicles-308');
+      const guard=vehicleReview.fence(DRIVERS_TABLE,{driverId:username},ownerProfile,
+        [...vehicleReview.criticalFields,'name','fullName','nameChangeRequest']).ConditionCheck;
+      await dynamodb.send(new TransactWriteCommand({TransactItems:[{Update:{
+        ...guard,UpdateExpression:'SET #request=:request,#time=:time',
+        ExpressionAttributeNames:{...guard.ExpressionAttributeNames,'#request':'nameChangeRequest','#time':'updatedAt'},
+        ExpressionAttributeValues:{...guard.ExpressionAttributeValues,':request':request,':time':now},
+      }}]}));
+      return {statusCode:200,headers,body:JSON.stringify({success:true,requestId:id,status:request.status})};
+    }
     if (documentType === 'registration_paper' && ownerProfile?.vehicleRegistry && !body.vehicleId) {
       return {statusCode:409,headers,body:JSON.stringify({error:'USE_VEHICLE_MANAGEMENT'})};
     }
     const key = body.vehicleId
       ? `drivers/${username}/vehicles/${body.vehicleId}/${now}_${safeFileName}`
       : `drivers/${username}/${documentType}/${now}_${safeFileName}`;
+    if (documentType === 'profile_selfie' && (
+      typeof fileData !== 'string' || fileData.length > 5600000 ||
+      fileData.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(fileData)
+    )) return {statusCode:400,headers,body:JSON.stringify({code:'INVALID_DOCUMENT'})};
     const buffer = Buffer.from(String(fileData), 'base64');
+    if (documentType === 'profile_selfie' && (
+      buffer.length < 8 || buffer.length > 2 * 1024 * 1024 ||
+      !(contentType === 'image/jpeg' && buffer[0] === 255 && buffer[1] === 216 && buffer[2] === 255 ||
+        contentType === 'image/png' && buffer.subarray(0, 8).equals(Buffer.from([137,80,78,71,13,10,26,10])))
+    )) return {statusCode:400,headers,body:JSON.stringify({code:'INVALID_DOCUMENT'})};
 
     await s3.send(new PutObjectCommand({
       Bucket: DRIVER_DOCUMENTS_BUCKET,
@@ -1748,9 +1825,17 @@ async function uploadDriverDocument(username, fallbackDriverIds, accessToken, bo
       ? 'drivingLicenseUrl'
       : documentType === 'registration_paper'
         ? 'registrationPaperUrl'
-        : documentType === 'national_id' ? 'nationalIdUrl' : null;
+        : documentType === 'national_id' ? 'nationalIdUrl'
+          : documentType === 'profile_selfie' ? 'pendingProfilePhotoUrl' : null;
 
-    if (urlField && !body.vehicleId) {
+    if (documentType === 'profile_selfie') {
+      const guard = require('./driver-vehicles-308').fence(DRIVERS_TABLE, {driverId: username}, ownerProfile).ConditionCheck;
+      await dynamodb.send(new TransactWriteCommand({TransactItems: [
+        {Update:{...guard,UpdateExpression:'SET #photo=:photo,#time=:time',
+          ExpressionAttributeNames:{...guard.ExpressionAttributeNames,'#photo':'pendingProfilePhotoUrl','#time':'updatedAt'},
+          ExpressionAttributeValues:{...guard.ExpressionAttributeValues,':photo':documentUrl,':time':now}}}
+      ]}));
+    } else if (urlField && !body.vehicleId) {
       await dynamodb.send(new UpdateCommand({
         TableName: DRIVERS_TABLE,
         Key: { driverId: username },
@@ -1832,6 +1917,13 @@ async function startSearching(driverId, body, headers) {
     }
 
     const driver = driverResult.Item;
+    if(process.env.DRIVER_APPROVED_PHOTO_REQUIRED==='true'&&!driver.approvedProfilePhotoUrl){
+      return {statusCode:403,headers,body:JSON.stringify({
+        success:false,code:'DRIVER_APPROVED_PHOTO_REQUIRED',
+        message:'ارفع صورة شخصية من شاشة المزيد وانتظر اعتمادها قبل بدء البحث.'
+      })};
+    }
+
 
     const vehiclesModule=require('./driver-vehicles-308');
     if(vehiclesModule.enforce(driver)){
@@ -3604,6 +3696,12 @@ async function acceptWaveOffer(driverId, body, corsHeaders, accessToken) {
     }
     
     const approval = await getDriverProfileItem(finalDriverId);
+    if (process.env.DRIVER_APPROVED_PHOTO_REQUIRED === 'true' && !approval?.approvedProfilePhotoUrl) {
+      return {statusCode:403,headers:corsHeaders,body:JSON.stringify({
+        success:false,code:'DRIVER_APPROVED_PHOTO_REQUIRED',
+        message:'ارفع صورة شخصية من شاشة المزيد وانتظر اعتمادها قبل قبول الطلبات.'
+      })};
+    }
     if (!isDriverApproved(approval) || (require('./driver-vehicles-308').enforce(approval) && !require('./driver-vehicles-308').eligibility(approval).eligible)) {
       return { statusCode: 403, headers: corsHeaders, body: JSON.stringify({
         success: false, code: 'DRIVER_NOT_VERIFIED',
@@ -4246,7 +4344,7 @@ async function getOrderById(driverId, orderId, corsHeaders) {
       totalAmount: normalizedPricing.total,
       paymentMethod: order.paymentMethod || 'cash',
       items: order.items || [],
-      specialInstructions: order.specialInstructions || order.notes,
+      deliveryInstructions: order.deliveryInstructions,
       
       ...(financialPricing ? {financialAssignment:{offerId:order.financialAcceptance.offerId,attempt:order.assignmentAttemptCounter,...(order.exceptionPolicy?{exceptionPolicyVersion:order.exceptionPolicy.version}:{}),returnId:order.returnCaseId||null,returnStatus:order.returnStatus||null,serverNow:new Date().toISOString(),returnHandover:order.returnHandover||null,returnInstructions:order.returnInstructions||null},driverEarnings:financialPricing.driverEarnings,holdId:order.holdId,holdStatus:order.holdStatus,holdAmount:financialPricing.holdRequiredAmount} : {}),
       // Pricing breakdown (NEW - for frontend display)

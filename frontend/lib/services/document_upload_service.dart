@@ -216,6 +216,7 @@ class DocumentUploadService {
     required String documentType, // 'driving_license' or 'registration_paper'
     required String phoneNumber,
     String? vehicleId,
+    String? proposedName,
     bool managedVehicleDocument = false,
   }) async {
     try {
@@ -230,7 +231,6 @@ class DocumentUploadService {
       final token = Environment.isProduction ? tokens.idToken.raw : tokens.accessToken.raw;
 
       debugPrint('📤 Uploading $documentType from data...');
-      debugPrint('   File: $fileName');
       debugPrint('   Type: $contentType');
 
       final path = Environment.isProduction && managedVehicleDocument
@@ -250,6 +250,7 @@ class DocumentUploadService {
               'contentType': contentType,
               'fileData': base64Content,
               if (vehicleId != null) 'vehicleId': vehicleId,
+              if (proposedName != null) 'proposedName': proposedName,
             }),
           )
           .timeout(const Duration(seconds: 30));

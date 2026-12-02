@@ -5,6 +5,7 @@ import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'notification_sound_policy.dart';
 
 /// Coalesce WS/FCM arrivals; a failed playback can be retried by the next arrival.
@@ -38,10 +39,30 @@ class DriverOfferAudio {
   static bool get _foreground =>
       WidgetsBinding.instance.lifecycleState == null ||
       WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
+  static const _enabledKey = 'driver_offer_audio_enabled';
+  static final _preferences = SharedPreferencesAsync();
+
+  static Future<bool> isEnabled() async =>
+      await _preferences.getBool(_enabledKey) ?? true;
+
+  static Future<void> setEnabled(bool enabled) =>
+      _preferences.setBool(_enabledKey, enabled);
+
   static Map<String, dynamic> lastResult = const {};
+  static Future<bool> _playbackEnabled() async {
+    try {
+      return await isEnabled();
+    } catch (_) {
+      return true;
+    }
+  }
+
   static Future<void> play(String offerId) async {
     if (offerId.isEmpty || !_foreground) return;
-    await _dedup.play(offerId, () => _cue());
+    await _dedup.play(offerId, () async {
+      if (!await _playbackEnabled()) return true;
+      return _cue();
+    });
   }
 
   static Future<Map<String, dynamic>> preview() async {
@@ -64,7 +85,7 @@ class DriverOfferAudio {
     }
     var played = false;
     final task = _tail.then((_) async {
-      if (!_foreground) {
+      if (!_foreground || (!refreshPolicy && !await _playbackEnabled())) {
         lastResult = {'playing': false, 'reason': 'APP_NOT_ACTIVE'};
         return;
       }

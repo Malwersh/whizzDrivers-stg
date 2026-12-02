@@ -1,10 +1,10 @@
 /// تفاصيل التسعير للطلب
 class OrderPricing {
-  final double goodsSubtotal;   // قيمة البضائع فقط (المبلغ المحجوز على السائق)
-  final double deliveryFee;     // رسوم التوصيل (يستلمها السائق نقداً)
-  final double tip;             // البقشيش (يستلمه السائق نقداً)
-  final double waveBonus;       // مكافأة من المنصة (تدفع يدوياً لاحقاً)
-  final double total;           // الإجمالي الكامل (goodsSubtotal + deliveryFee + tip)
+  final double goodsSubtotal; // قيمة البضائع فقط (المبلغ المحجوز على السائق)
+  final double deliveryFee; // رسوم التوصيل (يستلمها السائق نقداً)
+  final double tip; // البقشيش (يستلمه السائق نقداً)
+  final double waveBonus; // مكافأة من المنصة (تدفع يدوياً لاحقاً)
+  final double total; // الإجمالي الكامل (goodsSubtotal + deliveryFee + tip)
 
   OrderPricing({
     required this.goodsSubtotal,
@@ -15,20 +15,20 @@ class OrderPricing {
   });
 
   factory OrderPricing.fromJson(Map<String, dynamic> json) => OrderPricing(
-    goodsSubtotal: (json['goodsSubtotal'] ?? 0).toDouble(),
-    deliveryFee: (json['deliveryFee'] ?? 0).toDouble(),
-    tip: (json['tip'] ?? 0).toDouble(),
-    waveBonus: (json['waveBonus'] ?? 0).toDouble(),
-    total: (json['total'] ?? 0).toDouble(),
-  );
+        goodsSubtotal: (json['goodsSubtotal'] ?? 0).toDouble(),
+        deliveryFee: (json['deliveryFee'] ?? 0).toDouble(),
+        tip: (json['tip'] ?? 0).toDouble(),
+        waveBonus: (json['waveBonus'] ?? 0).toDouble(),
+        total: (json['total'] ?? 0).toDouble(),
+      );
 
   Map<String, dynamic> toJson() => {
-    'goodsSubtotal': goodsSubtotal,
-    'deliveryFee': deliveryFee,
-    'tip': tip,
-    'waveBonus': waveBonus,
-    'total': total,
-  };
+        'goodsSubtotal': goodsSubtotal,
+        'deliveryFee': deliveryFee,
+        'tip': tip,
+        'waveBonus': waveBonus,
+        'total': total,
+      };
 }
 
 /// Model للطلب النشط الذي قبله السائق
@@ -37,8 +37,9 @@ class ActiveOrder {
   bool get isReturning => ['returning', 'return_arrived'].contains(status);
   final String orderId;
   final String? orderNumber; // رقم الطلب القصير من API
-  final String status; // accepted, heading_to_store, arrived_at_store, picked_up, heading_to_customer, arrived_at_customer, delivered
-  
+  final String
+      status; // accepted, heading_to_store, arrived_at_store, picked_up, heading_to_customer, arrived_at_customer, delivered
+
   // معلومات المطعم
   final String restaurantId;
   final String restaurantName;
@@ -46,7 +47,7 @@ class ActiveOrder {
   final double restaurantLat;
   final double restaurantLng;
   final String? restaurantPhone;
-  
+
   // معلومات العميل
   final String customerId;
   final String customerName;
@@ -55,29 +56,30 @@ class ActiveOrder {
   final double customerLat;
   final double customerLng;
   final String? customerNearestLandmark;
-  
+
   // معلومات الطلب
   final double totalAmount;
   final double? total; // القيمة الإجمالية من API
   final OrderPricing? pricing; // تفاصيل التسعير الكامل
   final String paymentMethod; // cash أو card
   final List<OrderItem> items;
+  final String? deliveryInstructions;
   final String? specialInstructions;
-  
+
   // معلومات التوقيت
   final DateTime acceptedAt;
   final DateTime? arrivedAtStoreAt;
   final DateTime? pickedUpAt;
   final DateTime? arrivedAtCustomerAt;
   final DateTime? deliveredAt;
-  
+
   // معلومات السائق
   final double? driverEarnings;
-  
+
   // ===== Wallet Hold Info =====
-  final String? holdId;              // Hold ID من Wallet Service
-  final String? holdStatus;          // ACTIVE, RELEASED, SETTLED
-  final double? holdAmount;          // المبلغ المحجوز
+  final String? holdId; // Hold ID من Wallet Service
+  final String? holdStatus; // ACTIVE, RELEASED, SETTLED
+  final double? holdAmount; // المبلغ المحجوز
 
   ActiveOrder({
     required this.orderId,
@@ -102,6 +104,7 @@ class ActiveOrder {
     this.pricing,
     required this.paymentMethod,
     required this.items,
+    this.deliveryInstructions,
     this.specialInstructions,
     required this.acceptedAt,
     this.arrivedAtStoreAt,
@@ -119,10 +122,10 @@ class ActiveOrder {
     if (address == null) return '';
     if (address is String) return address;
     if (address is Map) {
-      return (address['detailedAddress'] as String?) ?? 
-             (address['fullAddress'] as String?) ?? 
-             (address['addressLine1'] as String?) ?? 
-             '';
+      return (address['detailedAddress'] as String?) ??
+          (address['fullAddress'] as String?) ??
+          (address['addressLine1'] as String?) ??
+          '';
     }
     return '';
   }
@@ -139,30 +142,41 @@ class ActiveOrder {
   factory ActiveOrder.fromJson(Map<String, dynamic> json) {
     return ActiveOrder(
       orderId: json['orderId'] ?? '',
-      financialAssignment: json['financialAssignment'] is Map ? Map<String, dynamic>.unmodifiable(json['financialAssignment']) : null,
+      financialAssignment: json['financialAssignment'] is Map
+          ? Map<String, dynamic>.unmodifiable(json['financialAssignment'])
+          : null,
       orderNumber: json['orderNumber'],
       status: json['status'] ?? 'accepted',
       restaurantId: json['storeId'] ?? json['restaurantId'] ?? '',
       restaurantName: json['storeName'] ?? json['restaurantName'] ?? '',
-      restaurantAddress: json['storeAddress'] ?? json['restaurantAddress'] ?? '',
+      restaurantAddress:
+          json['storeAddress'] ?? json['restaurantAddress'] ?? '',
       restaurantLat: (json['restaurantLat'] ?? 0.0).toDouble(),
       restaurantLng: (json['restaurantLng'] ?? 0.0).toDouble(),
       restaurantPhone: json['restaurantPhone'],
       customerId: json['customerId'] ?? '',
       customerName: json['customerName'] ?? '',
       customerPhone: json['customerPhone'] ?? '',
-      customerAddress: _extractAddress(json['deliveryAddress'] ?? json['customerAddress']),
+      customerAddress:
+          _extractAddress(json['deliveryAddress'] ?? json['customerAddress']),
       customerLat: (json['customerLat'] ?? 0.0).toDouble(),
       customerLng: (json['customerLng'] ?? 0.0).toDouble(),
-      customerNearestLandmark: _extractLandmark(json['deliveryAddress'] ?? json['customerAddress']) ?? json['customerNearestLandmark'],
+      customerNearestLandmark: _extractLandmark(
+              json['deliveryAddress'] ?? json['customerAddress']) ??
+          json['customerNearestLandmark'],
       totalAmount: (json['total'] ?? json['totalAmount'] ?? 0.0).toDouble(),
       total: json['total'] != null ? (json['total'] as num).toDouble() : null,
-      pricing: json['pricing'] != null ? OrderPricing.fromJson(json['pricing']) : null,
+      pricing: json['pricing'] != null
+          ? OrderPricing.fromJson(json['pricing'])
+          : null,
       paymentMethod: json['paymentMethod'] ?? 'cash',
       items: (json['items'] as List<dynamic>?)
               ?.map((item) => OrderItem.fromJson(item))
               .toList() ??
           [],
+      deliveryInstructions: json['deliveryInstructions'] is String
+          ? (json['deliveryInstructions'] as String).trim()
+          : null,
       specialInstructions: json['specialInstructions'],
       acceptedAt: json['acceptedAt'] != null
           ? DateTime.parse(json['acceptedAt'])
@@ -184,7 +198,9 @@ class ActiveOrder {
           : null,
       holdId: json['holdId'],
       holdStatus: json['holdStatus'],
-      holdAmount: json['holdAmount'] != null ? (json['holdAmount'] as num).toDouble() : null,
+      holdAmount: json['holdAmount'] != null
+          ? (json['holdAmount'] as num).toDouble()
+          : null,
     );
   }
 
@@ -192,7 +208,8 @@ class ActiveOrder {
   Map<String, dynamic> toJson() {
     return {
       'orderId': orderId,
-      if (financialAssignment != null) 'financialAssignment': financialAssignment,
+      if (financialAssignment != null)
+        'financialAssignment': financialAssignment,
       'orderNumber': orderNumber,
       'status': status,
       'restaurantId': restaurantId,
@@ -213,6 +230,7 @@ class ActiveOrder {
       'pricing': pricing?.toJson(),
       'paymentMethod': paymentMethod,
       'items': items.map((item) => item.toJson()).toList(),
+      'deliveryInstructions': deliveryInstructions,
       'specialInstructions': specialInstructions,
       'acceptedAt': acceptedAt.toIso8601String(),
       'arrivedAtStoreAt': arrivedAtStoreAt?.toIso8601String(),
@@ -249,6 +267,7 @@ class ActiveOrder {
     OrderPricing? pricing,
     String? paymentMethod,
     List<OrderItem>? items,
+    String? deliveryInstructions,
     String? specialInstructions,
     DateTime? acceptedAt,
     DateTime? arrivedAtStoreAt,
@@ -277,12 +296,14 @@ class ActiveOrder {
       customerAddress: customerAddress ?? this.customerAddress,
       customerLat: customerLat ?? this.customerLat,
       customerLng: customerLng ?? this.customerLng,
-      customerNearestLandmark: customerNearestLandmark ?? this.customerNearestLandmark,
+      customerNearestLandmark:
+          customerNearestLandmark ?? this.customerNearestLandmark,
       totalAmount: totalAmount ?? this.totalAmount,
       total: total ?? this.total,
       pricing: pricing ?? this.pricing,
       paymentMethod: paymentMethod ?? this.paymentMethod,
       items: items ?? this.items,
+      deliveryInstructions: deliveryInstructions ?? this.deliveryInstructions,
       specialInstructions: specialInstructions ?? this.specialInstructions,
       acceptedAt: acceptedAt ?? this.acceptedAt,
       arrivedAtStoreAt: arrivedAtStoreAt ?? this.arrivedAtStoreAt,
@@ -297,10 +318,12 @@ class ActiveOrder {
   }
 
   /// هل الدفع نقدي؟
-  bool get isCashPayment => ['cash', 'cod'].contains(paymentMethod.toLowerCase());
+  bool get isCashPayment =>
+      ['cash', 'cod'].contains(paymentMethod.toLowerCase());
 
   /// رقم الطلب المختصر (أول 8 أحرف)
-  String get shortOrderId => orderId.length > 8 ? orderId.substring(0, 8) : orderId;
+  String get shortOrderId =>
+      orderId.length > 8 ? orderId.substring(0, 8) : orderId;
 }
 
 /// عنصر في الطلب

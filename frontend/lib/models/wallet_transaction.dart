@@ -104,26 +104,31 @@ class WalletTransaction {
     return null;
   }
 
+  static final _descriptionDecoration = RegExp(
+    r'\s*[\u{1F300}-\u{1FAFF}\u2705\u2713\u2714\u274C\u26A0\u2B50\u2194\u21A9\uFE0F\u200D]+\s*',
+    unicode: true,
+  );
+
   /// Get user-friendly title based on transaction type
   String get displayTitle {
     final order = shortOrderId != null ? ' #$shortOrderId' : '';
     switch (type) {
       case 'HOLD_CREATED':
       case 'HOLD':
-        return '🔒 حجز مؤقت لطلب$order';
+        return 'حجز مؤقت لطلب$order';
       case 'HOLD_RELEASED':
       case 'HOLD_PARTIAL_RELEASE':
       case 'RELEASE_HOLD':
-        return '🔓 إرجاع مبلغ محجوز$order';
+        return 'إرجاع مبلغ محجوز$order';
       case 'HOLD_CAPTURED':
-        return '✅ تسوية ضمان الطلب$order';
+        return 'تسوية ضمان الطلب$order';
       case 'SETTLEMENT_RECEIVED':
       case 'SETTLE_GROSS':
-        return '💰 أرباح توصيل الطلب$order';
+        return 'أرباح توصيل الطلب$order';
       case 'SETTLE_EARNINGS':
-        return '🎁 أرباحك من الطلب$order';
+        return 'أرباحك من الطلب$order';
       case 'TOPUP':
-        return '💳 شحن رصيد';
+        return 'شحن رصيد';
       case 'FULL_CASH_COMPLETED':
         return 'تسوية تحصيل الطلب$order';
       case 'CASH_ADJUDICATION_SETTLED':
@@ -137,15 +142,17 @@ class WalletTransaction {
       case 'ORDER_EXCEPTION_FINANCIAL':
         return 'تعويض أو تسوية مراجعة الطلب$order';
       case 'PLATFORM_CREDIT':
-        return '⭐ رصيد من المنصة';
+        return 'رصيد من المنصة';
       case 'TRANSFER':
-        return '↔️ تحويل';
+        return 'تحويل';
       case 'ADJUSTMENT':
-        return '🔧 تصحيح رصيد';
+        return 'تصحيح رصيد';
       case 'REVERSAL':
-        return '↩️ عكس معاملة';
+        return 'عكس معاملة';
       default:
-        return description ?? 'معاملة';
+        final label =
+            description?.replaceAll(_descriptionDecoration, ' ').trim();
+        return label == null || label.isEmpty ? 'معاملة' : label;
     }
   }
 

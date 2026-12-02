@@ -1,3 +1,4 @@
+import '../../services/driver_service.dart';
 import '../../services/map_data_failure.dart';
 import 'widgets/outside_coverage_sheet.dart';
 import '../../services/financial_offer_inbox.dart';
@@ -1158,10 +1159,78 @@ class _SparkHomeSimpleArabicState extends ConsumerState<SparkHomeSimpleArabic>
     return true;
   }
 
+  Future<bool> _showSearchPhotoNotice(Object error) async {
+    if (!mounted ||
+        error is! DriverSearchStartException ||
+        error.code != 'DRIVER_APPROVED_PHOTO_REQUIRED') {
+      return false;
+    }
+    final openPhoto = await showModalBottomSheet<bool>(
+      context: context,
+      showDragHandle: true,
+      useSafeArea: true,
+      builder: (sheetContext) => Directionality(
+        textDirection: TextDirection.rtl,
+        child: SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Icon(Icons.account_circle_outlined,
+                    size: 40, color: AppColors.secondary),
+                const SizedBox(height: 12),
+                Text(
+                  'الصورة الشخصية مطلوبة',
+                  style: Theme.of(sheetContext).textTheme.titleLarge,
+                ),
+                const SizedBox(height: 8),
+                Text(error.message, style: const TextStyle(height: 1.6)),
+                const SizedBox(height: 20),
+                FilledButton.icon(
+                  onPressed: () => Navigator.pop(sheetContext, true),
+                  icon: const Icon(Icons.camera_alt_outlined),
+                  label: const Text('انتقل إلى تغيير الصورة'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    if (openPhoto == true && mounted) {
+      ref.read(selectedTabProvider.notifier).state = DriverTabs.more;
+      ref.read(driverPhotoSettingsRequestProvider.notifier).state++;
+    }
+    return true;
+  }
+
+  Future<void> _requireApprovedSearchPhoto() async {
+    final profile = await DriverService.getDriverProfile()
+        .timeout(const Duration(seconds: 10));
+    if (profile == null) {
+      throw const DriverSearchStartException(
+        'تعذّر التحقق من الصورة الشخصية. أعد المحاولة.',
+        code: 'PROFILE_UNAVAILABLE',
+      );
+    }
+    if (!profile.hasApprovedProfilePhoto) {
+      throw DriverSearchStartException(
+        profile.photoReviewStatus == 'PENDING_REVIEW'
+            ? 'صورتك بانتظار اعتماد الإدارة. يمكنك بدء البحث بعد اعتمادها.'
+            : 'التقط صورة شخصية واضحة وأرسلها للمراجعة. يمكنك بدء البحث عن الطلبات بعد اعتمادها من الإدارة.',
+        code: 'DRIVER_APPROVED_PHOTO_REQUIRED',
+      );
+    }
+  }
+
   void _startSearchingForOffers() async {
     if (!mounted || _checkingCoverageForStart || _isStartingOnline) return;
     setState(() => _checkingCoverageForStart = true);
     try {
+      await _requireApprovedSearchPhoto();
       await DriverSearchApiService.checkSearchEligibility();
       if (!mounted) return;
       // Recheck a fresh GPS point before opening the time picker. A dismissed
@@ -1179,6 +1248,7 @@ class _SparkHomeSimpleArabicState extends ConsumerState<SparkHomeSimpleArabic>
       _startStoresStatusAutoRefresh();
       _showSparkNowTimeSelection();
     } catch (error) {
+      if (await _showSearchPhotoNotice(error)) return;
       if (await _showCoverageFailure(error)) return;
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
@@ -1225,6 +1295,8 @@ class _SparkHomeSimpleArabicState extends ConsumerState<SparkHomeSimpleArabic>
       }
 
       Navigator.pop(context);
+      await _requireApprovedSearchPhoto();
+      if (!mounted) return;
 
       // 🔒 SECURITY: Check wallet balance before starting search
       print('💰 فحص رصيد المحفظة قبل بدء البحث...');
@@ -1344,6 +1416,7 @@ class _SparkHomeSimpleArabicState extends ConsumerState<SparkHomeSimpleArabic>
       _startSearchTimer();
     } catch (error) {
       if (mounted) setState(() => _onlineSheetOpacity = 1);
+      if (await _showSearchPhotoNotice(error)) return;
       if (await _showCoverageFailure(error)) return;
       if (mounted) {
         setState(() => _onlineSheetOpacity = 1);
