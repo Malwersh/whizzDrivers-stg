@@ -79,8 +79,10 @@ class RegistrationField extends StatelessWidget {
 }
 
 class RegistrationAreaCard extends StatelessWidget {
-  const RegistrationAreaCard({super.key, required this.profile});
+  const RegistrationAreaCard(
+      {super.key, required this.profile, this.onContactSupport});
   final DriverProfile profile;
+  final VoidCallback? onContactSupport;
   @override
   Widget build(BuildContext context) =>
       RegistrationCard(title: 'منطقة العمل المسجلة', children: [
@@ -98,6 +100,11 @@ class RegistrationAreaCard extends StatelessWidget {
             'لتغيير منطقة العمل أو نوع المركبة، تواصل مع الدعم لمراجعة البيانات.',
             style:
                 TextStyle(fontSize: 13, color: Color(0xFF667085), height: 1.6)),
+        if (onContactSupport != null)
+          OutlinedButton(
+            onPressed: onContactSupport,
+            child: const Text('تواصل مع الدعم بشأن منطقة العمل'),
+          ),
       ]);
 }
 

@@ -41,12 +41,15 @@ class _AtCustomerScreenState extends ConsumerState<AtCustomerScreen>
   bool _proofBusy = false;
   bool _cashCollected = false;
   Timer? _completionPoll;
-  bool _checkingCompletion = false;
+  Future<bool?>? _pendingRefresh;
+  bool _refreshingManually = false;
+  ActiveOrder? _latestOrder;
+
+  ActiveOrder get _order => _latestOrder ?? widget.order;
   bool _leaving = false;
 
   // Calculate total cash amount using new pricing model
-  double get cashAmount =>
-      widget.order.pricing?.total ?? widget.order.totalAmount;
+  double get cashAmount => _order.pricing?.total ?? _order.totalAmount;
 
   @override
   void initState() {
@@ -87,13 +90,24 @@ class _AtCustomerScreenState extends ConsumerState<AtCustomerScreen>
 
   // Read the specific order. Missing data or a read failure never proves delivery.
   Future<bool?> _refreshCompletion({bool showError = false}) async {
-    if (!mounted || _checkingCompletion || _leaving) return null;
-    _checkingCompletion = true;
+    if (!mounted || _leaving) return null;
+    final result = await (_pendingRefresh ??= _readLatestOrder().whenComplete(
+      () => _pendingRefresh = null,
+    ));
+    if (mounted && showError && result == null) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('تعذر تحديث حالة الطلب؛ أعد المحاولة قبل تأكيد التسليم.'),
+      ));
+    }
+    return result;
+  }
+
+  Future<bool?> _readLatestOrder() async {
     try {
-      final latest = await (widget.loadOrder ??
-          ref
-              .read(activeOrderServiceProvider)
-              .getOrderById)(widget.order.orderId);
+      final loadOrder =
+          widget.loadOrder ?? ref.read(activeOrderServiceProvider).getOrderById;
+      final latest = await loadOrder(widget.order.orderId)
+          .timeout(const Duration(seconds: 10));
       if (!mounted || latest.orderId != widget.order.orderId) return null;
       if (!['delivered', 'completed', 'returned', 'cancelled']
           .contains(latest.status.toLowerCase())) {
@@ -104,6 +118,7 @@ class _AtCustomerScreenState extends ConsumerState<AtCustomerScreen>
         if (current != null && current.orderId != latest.orderId)
           throw StateError('Different active order');
         ref.read(activeOrderProvider.notifier).updateOrder(latest);
+        setState(() => _latestOrder = latest);
         return false;
       }
       _leaving = true;
@@ -129,28 +144,35 @@ class _AtCustomerScreenState extends ConsumerState<AtCustomerScreen>
       }
       return true;
     } catch (_) {
-      if (mounted && showError) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-          content:
-              Text('تعذر تحديث حالة الطلب؛ أعد المحاولة قبل تأكيد التسليم.'),
-        ));
-      }
       return null;
+    }
+  }
+
+  Future<void> _refreshManually() async {
+    if (_refreshingManually || _isLoading || _leaving) return;
+    setState(() => _refreshingManually = true);
+    try {
+      final finished = await _refreshCompletion(showError: true);
+      if (mounted && finished == false) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('تم تحديث بيانات الطلب')),
+        );
+      }
     } finally {
-      _checkingCompletion = false;
+      if (mounted) setState(() => _refreshingManually = false);
     }
   }
 
   void _showUnavailableDialog() {
-    if (widget.order.financialAssignment != null) {
-      showDeliveryFailureSheet(context, widget.order);
+    if (_order.financialAssignment != null) {
+      showDeliveryFailureSheet(context, _order);
       return;
     }
     showDialog(
       context: context,
       builder: (context) => CustomerUnavailableDialog(
-        orderId: widget.order.orderId,
-        customerPhone: widget.order.customerPhone,
+        orderId: _order.orderId,
+        customerPhone: _order.customerPhone,
         onConfirmUnavailable: () async {
           // TODO: Call API to report customer unreachable
           await Future.delayed(const Duration(seconds: 1));
@@ -165,19 +187,20 @@ class _AtCustomerScreenState extends ConsumerState<AtCustomerScreen>
     await Navigator.of(context).push(MaterialPageRoute(
       builder: (_) => CustomerCashReviewScreen(
         driver: true,
-        call: (body) =>
-            CustomerCashReviewService().call(widget.order.orderId, body),
+        call: (body) => CustomerCashReviewService().call(_order.orderId, body),
       ),
     ));
     if (mounted) await _refreshCompletion(showError: true);
   }
 
   Future<void> _completeDelivery() async {
-    if (_isLoading || _proofBusy || _leaving || _checkingCompletion) return;
+    if (_isLoading || _proofBusy || _leaving) return;
     final finished = await _refreshCompletion(showError: true);
-    if (!mounted || finished != false) return;
+    if (!mounted || finished != false || _isLoading || _proofBusy || _leaving) {
+      return;
+    }
     // تحقق من checkbox إذا كان الدفع نقدي
-    if (widget.order.isCashPayment && !_cashCollected) {
+    if (_order.isCashPayment && !_cashCollected) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text('يرجى تأكيد استلام المبلغ النقدي'),
@@ -201,7 +224,7 @@ class _AtCustomerScreenState extends ConsumerState<AtCustomerScreen>
       // ✅ مسح الطلب النشط من التخزين المحلي بعد التسليم الناجح
       try {
         await OrderPersistenceService.clearActiveOrder(
-            expectedOrderId: widget.order.orderId);
+            expectedOrderId: _order.orderId);
         debugPrint(
             '🗑️ Active order cleared from local storage after successful delivery');
       } catch (e) {
@@ -228,7 +251,7 @@ class _AtCustomerScreenState extends ConsumerState<AtCustomerScreen>
 
   Future<void> _callCustomer() async {
     try {
-      if (!await launchUrl(Uri(scheme: 'tel', path: widget.order.customerPhone),
+      if (!await launchUrl(Uri(scheme: 'tel', path: _order.customerPhone),
           mode: LaunchMode.externalApplication)) throw Exception();
     } catch (_) {
       if (mounted)
@@ -252,8 +275,8 @@ class _AtCustomerScreenState extends ConsumerState<AtCustomerScreen>
   @override
   Widget build(BuildContext context) => _showCompletion
       ? DeliveryCompletionScreen(
-          orderId: widget.order.orderId,
-          orderNumber: widget.order.orderNumber ?? widget.order.shortOrderId,
+          orderId: _order.orderId,
+          orderNumber: _order.orderNumber ?? _order.shortOrderId,
           confirmedOrder: _completedOrder,
           loadOrder: widget.loadOrder ??
               ref.read(activeOrderServiceProvider).getOrderById,
@@ -273,17 +296,20 @@ class _AtCustomerScreenState extends ConsumerState<AtCustomerScreen>
                 actions: [
                   IconButton(
                       tooltip: 'تحديث حالة الطلب',
-                      icon: const Icon(Icons.refresh),
-                      onPressed: _isLoading
+                      icon: _refreshingManually
+                          ? const SizedBox.square(
+                              dimension: 20,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.refresh),
+                      onPressed: _isLoading || _refreshingManually
                           ? null
-                          : () => _refreshCompletion(showError: true))
+                          : _refreshManually)
                 ]),
             body: Column(children: [
               Expanded(
                   child: RefreshIndicator(
-                      onRefresh: () async {
-                        await _refreshCompletion(showError: true);
-                      },
+                      onRefresh: _refreshManually,
                       child: ListView(
                           padding: const EdgeInsets.all(20),
                           children: [
@@ -299,14 +325,22 @@ class _AtCustomerScreenState extends ConsumerState<AtCustomerScreen>
                                             TextStyle(color: TripStyle.muted))
                                   ]),
                                   const SizedBox(height: 12),
-                                  _title(widget.order.customerName),
+                                  _title(_order.customerName),
                                   const SizedBox(height: 6),
-                                  Text(widget.order.customerAddress,
+                                  Text(_order.customerAddress,
                                       style: const TextStyle(
                                           color: TripStyle.muted, height: 1.6)),
-                                  if (widget.order.customerPhone
-                                      .trim()
-                                      .isNotEmpty)
+                                  if (_order.deliveryInstructions?.isNotEmpty ==
+                                      true)
+                                    Padding(
+                                      padding: const EdgeInsets.only(top: 12),
+                                      child: Text(
+                                        'ملاحظة التوصيل: ${_order.deliveryInstructions}',
+                                        style: const TextStyle(
+                                            color: TripStyle.ink, height: 1.6),
+                                      ),
+                                    ),
+                                  if (_order.customerPhone.trim().isNotEmpty)
                                     Padding(
                                         padding: const EdgeInsets.only(top: 12),
                                         child: OutlinedButton.icon(
@@ -330,17 +364,16 @@ class _AtCustomerScreenState extends ConsumerState<AtCustomerScreen>
                                   _title('ملخص الطلب'),
                                   const SizedBox(height: 12),
                                   SelectableText(
-                                      widget.order.orderNumber ??
-                                          widget.order.orderId,
+                                      _order.orderNumber ?? _order.orderId,
                                       style: const TextStyle(
                                           color: TripStyle.muted)),
                                   const SizedBox(height: 12),
                                   Text(
-                                      '${widget.order.items.length} صنف • ${widget.order.items.fold<int>(0, (n, item) => n + item.quantity)} قطعة',
+                                      '${_order.items.length} صنف • ${_order.items.fold<int>(0, (n, item) => n + item.quantity)} قطعة',
                                       style: const TextStyle(
                                           color: TripStyle.muted)),
                                   const SizedBox(height: 8),
-                                  ...widget.order.items.map((item) => Padding(
+                                  ..._order.items.map((item) => Padding(
                                       padding: const EdgeInsets.only(bottom: 8),
                                       child: Text(
                                           '${item.quantity} × ${item.name}',
@@ -348,7 +381,7 @@ class _AtCustomerScreenState extends ConsumerState<AtCustomerScreen>
                                               color: TripStyle.ink)))),
                                   const Divider(height: 24),
                                   Text(
-                                      widget.order.isCashPayment
+                                      _order.isCashPayment
                                           ? 'المطلوب تحصيله من الزبون'
                                           : 'إجمالي الطلب',
                                       style: const TextStyle(
@@ -361,7 +394,7 @@ class _AtCustomerScreenState extends ConsumerState<AtCustomerScreen>
                                           fontWeight: FontWeight.bold)),
                                   const SizedBox(height: 6),
                                   Text(
-                                      widget.order.isCashPayment
+                                      _order.isCashPayment
                                           ? 'الدفع نقدًا عند التسليم'
                                           : 'دفع غير نقدي',
                                       style: const TextStyle(
@@ -370,13 +403,13 @@ class _AtCustomerScreenState extends ConsumerState<AtCustomerScreen>
                             const SizedBox(height: 12),
                             DeliveryProofCard(
                                 service: widget.proofService,
-                                order: widget.order,
+                                order: _order,
                                 onBusy: (value) {
                                   if (mounted)
                                     setState(() => _proofBusy = value);
                                 }),
                             const SizedBox(height: 12),
-                            if (widget.order.isCashPayment)
+                            if (_order.isCashPayment)
                               _card(Column(
                                   crossAxisAlignment:
                                       CrossAxisAlignment.stretch,
@@ -425,7 +458,7 @@ class _AtCustomerScreenState extends ConsumerState<AtCustomerScreen>
                                                 double.infinity, 48))),
                                   ])),
                             const SizedBox(height: 16),
-                            if (widget.order.financialAssignment != null)
+                            if (_order.financialAssignment != null)
                               OutlinedButton.icon(
                                   onPressed: (_isLoading || _proofBusy)
                                       ? null
@@ -448,7 +481,7 @@ class _AtCustomerScreenState extends ConsumerState<AtCustomerScreen>
                       child: TripArrivalSlider(
                           enabled: !_isLoading &&
                               !_proofBusy &&
-                              (!widget.order.isCashPayment || _cashCollected),
+                              (!_order.isCashPayment || _cashCollected),
                           label: 'اسحب لتأكيد التسليم',
                           confirmingLabel: 'جارٍ تأكيد التسليم',
                           releaseLabel: 'أفلت لتأكيد التسليم',

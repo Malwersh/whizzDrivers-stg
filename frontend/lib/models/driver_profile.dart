@@ -37,6 +37,10 @@ class DriverProfile {
   final String preferredLanguage;
   final EmergencyContact? emergencyContact;
   final String? profilePhoto;
+  final bool hasApprovedProfilePhoto;
+  final String? photoReviewStatus;
+  final bool canRequestNameChange;
+  final String? nameChangeStatus;
 
   // Enhanced DynamoDB schema fields
   final String? firstName;
@@ -118,6 +122,10 @@ class DriverProfile {
     required this.preferredLanguage,
     this.emergencyContact,
     this.profilePhoto,
+    this.hasApprovedProfilePhoto = false,
+    this.photoReviewStatus,
+    this.canRequestNameChange = false,
+    this.nameChangeStatus,
     this.firstName,
     this.lastName,
     this.fullName,
@@ -200,6 +208,13 @@ class DriverProfile {
           ? EmergencyContact.fromJson(json['emergency_contact'])
           : null,
       profilePhoto: json['profile_photo'] ?? json['profilePhoto'],
+      hasApprovedProfilePhoto: json['hasApprovedProfilePhoto'] == true,
+      photoReviewStatus: json['photoReviewStatus'] as String?,
+      canRequestNameChange: json['canRequestNameChange'] == true,
+      nameChangeStatus: switch (json['nameChangeRequest']) {
+        {'status': final String status} => status,
+        _ => null,
+      },
       // Enhanced DynamoDB fields
       firstName: json['firstName'],
       lastName: json['lastName'],
@@ -465,6 +480,10 @@ class DriverProfile {
       preferredLanguage: preferredLanguage ?? this.preferredLanguage,
       emergencyContact: emergencyContact ?? this.emergencyContact,
       profilePhoto: profilePhoto ?? this.profilePhoto,
+      hasApprovedProfilePhoto: hasApprovedProfilePhoto,
+      photoReviewStatus: photoReviewStatus,
+      canRequestNameChange: canRequestNameChange,
+      nameChangeStatus: nameChangeStatus,
       firstName: firstName ?? this.firstName,
       lastName: lastName ?? this.lastName,
       fullName: fullName ?? this.fullName,
