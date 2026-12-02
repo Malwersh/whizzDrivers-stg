@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:http/http.dart' as http;
+import '../../../services/driver_selfie_capture.dart';
 import '../../../app_colors.dart';
 import '../../../config/environment.dart';
 import '../../../legal/application_legal_bundle.dart';
@@ -43,6 +44,23 @@ class _DriverProfileSetupScreenState
     'driving_license': 'إجازة السوق / رخصة القيادة',
     'national_id': 'البطاقة الوطنية'
   };
+  Future<void> _captureSelfie() async {
+    try {
+      final photo = await captureDriverSelfie();
+      if (!mounted || photo == null) return;
+      setState(() {
+        _files['profile_selfie'] = photo;
+        _urls.remove('profile_selfie');
+        _error = null;
+      });
+    } catch (_) {
+      if (mounted) {
+        setState(
+            () => _error = 'تعذّر فتح الكاميرا. تحقّق من صلاحيات التطبيق.');
+      }
+    }
+  }
+
   @override
   void initState() {
     super.initState();
@@ -112,6 +130,10 @@ class _DriverProfileSetupScreenState
       setState(() => _error = 'أرفق صور الوثائق الثلاث لإرسال طلبك.');
       return;
     }
+    if (!_files.containsKey('profile_selfie')) {
+      setState(() => _error = 'التقط صورة شخصية لإرسال طلب التسجيل.');
+      return;
+    }
     if (_legalConsent == null) {
       setState(() =>
           _error = 'راجع السياسات المنشورة ووافق عليها قبل إرسال بياناتك.');
@@ -122,7 +144,7 @@ class _DriverProfileSetupScreenState
       _error = null;
     });
     try {
-      for (final type in _documents.keys) {
+      for (final type in [..._documents.keys, 'profile_selfie']) {
         if (_urls.containsKey(type)) continue;
         final file = _files[type]!;
         final result = await DocumentUploadService().uploadDocumentFromData(
@@ -132,7 +154,7 @@ class _DriverProfileSetupScreenState
             documentType: type,
             phoneNumber: widget.phoneNumber);
         if (result['success'] != true || result['documentUrl'] is! String) {
-          throw StateError('فشل رفع ${_documents[type]}');
+          throw StateError('فشل رفع ${_documents[type] ?? 'الصورة الشخصية'}');
         }
         _urls[type] = result['documentUrl'] as String;
       }
@@ -440,6 +462,14 @@ class _DriverProfileSetupScreenState
             }),
           ),
         ],
+        _fieldGap,
+        OutlinedButton.icon(
+          onPressed: _saving ? null : _captureSelfie,
+          icon: const Icon(Icons.camera_alt_outlined),
+          label: Text(_files.containsKey('profile_selfie')
+              ? 'أعد التقاط الصورة الشخصية'
+              : 'التقط صورة شخصية (مطلوبة)'),
+        ),
       ]),
       const SizedBox(height: 16),
       _section(Icons.fact_check_outlined, 'السياسات والمراجعة', [

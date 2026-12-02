@@ -1,6 +1,9 @@
+import '../../services/driver_selfie_capture.dart';
+import '../../services/document_upload_service.dart';
+import '../../legal/application_legal_service.dart';
+import '../../services/driver_offer_audio.dart';
 import '../../legal/application_legal_screen.dart';
 import '../../providers/riverpod/tab_provider.dart';
-import 'screens/offer_sound_test_sheet.dart';
 import 'screens/driver_quality_screen.dart';
 import 'dart:convert';
 
@@ -13,24 +16,15 @@ import 'package:go_router/go_router.dart';
 import '../../providers/riverpod/services_provider.dart';
 
 import '../../design_system/app_colors.dart';
-import '../../design_system/arctic_cyan_demo.dart';
 import '../../design_system/colors.dart';
 import '../../l10n/app_localizations.dart';
 import '../../models/driver_profile.dart';
-import '../../screens/wizz_logo_demo.dart';
-import '../../screens/wizz_logo_showcase.dart';
 import '../../services/driver_service.dart';
-import '../../utils/app_icon_generator.dart';
 import '../earnings/earnings_screen.dart';
 import '../wallet/screens/wallet_home_screen.dart';
 import 'screens/account_details_screen.dart';
 import 'screens/driver_performance_screen.dart';
-import 'screens/app_settings_screen.dart';
-import 'screens/delivery_equipment_screen.dart';
-import 'screens/emergency_contacts_screen.dart';
-import 'screens/identity_verification_screen.dart';
 import 'screens/live_chat_screen.dart';
-import 'screens/payment_methods_screen.dart';
 import 'screens/vehicle_info_screen.dart';
 
 class MoreTab extends ConsumerStatefulWidget {
@@ -49,16 +43,47 @@ class MoreTab extends ConsumerStatefulWidget {
 }
 
 class _MoreTabState extends ConsumerState<MoreTab> with WidgetsBindingObserver {
+  final _photoButtonKey = GlobalKey();
   DriverProfile? _driverProfile;
   bool _isLoading = true;
   bool _didRetryLoad = false;
   int _profileRequest = 0;
+  bool? _offerSoundEnabled;
+  bool _savingOfferSound = false;
+
+  Future<void> _loadOfferSound() async {
+    try {
+      final enabled = await DriverOfferAudio.isEnabled();
+      if (mounted) setState(() => _offerSoundEnabled = enabled);
+    } catch (_) {
+      if (mounted) _showSoundSettingsError();
+    }
+  }
+
+  Future<void> _setOfferSound(bool enabled) async {
+    setState(() => _savingOfferSound = true);
+    try {
+      await DriverOfferAudio.setEnabled(enabled);
+      if (mounted) setState(() => _offerSoundEnabled = enabled);
+    } catch (_) {
+      if (mounted) _showSoundSettingsError();
+    } finally {
+      if (mounted) setState(() => _savingOfferSound = false);
+    }
+  }
+
+  void _showSoundSettingsError() {
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('تعذر تحديث إعداد صوت العروض.')),
+    );
+  }
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _loadDriverProfile();
+    _loadOfferSound();
   }
 
   @override
@@ -118,442 +143,332 @@ class _MoreTabState extends ConsumerState<MoreTab> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     final localizations = AppLocalizations.of(context)!;
+    ref.listen(driverPhotoSettingsRequestProvider, (_, __) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final target = _photoButtonKey.currentContext;
+        if (mounted && target != null) {
+          Scrollable.ensureVisible(target, alignment: .35);
+        }
+      });
+    });
 
     return Scaffold(
-      backgroundColor: const Color(0xFFF4F6FA),
-      appBar: AppBar(
-        elevation: 0,
-        backgroundColor: Colors.white,
-        scrolledUnderElevation: 0,
-        surfaceTintColor: Colors.transparent,
-        systemOverlayStyle: SystemUiOverlayStyle.dark,
-        automaticallyImplyLeading: false,
-        leading: IconButton(
-            tooltip: 'العودة إلى الخريطة',
-            onPressed: () =>
-                ref.read(selectedTabProvider.notifier).state = DriverTabs.home,
-            icon:
-                const Icon(Icons.arrow_back_ios_new, color: Color(0xFF00296B))),
-        centerTitle: true,
-        title: const Text('المزيد',
-            style: TextStyle(
-                color: Color(0xFF00296B),
-                fontSize: 20,
-                fontWeight: FontWeight.w700)),
-        actions: [
-          IconButton(
-              tooltip: 'تحديث الحساب',
-              onPressed: _isLoading ? null : _loadDriverProfile,
-              icon: const Icon(Icons.refresh_rounded, color: Color(0xFF00296B)))
-        ],
-      ),
-      body: _isLoading
-          ? const Center(
-              child: CircularProgressIndicator(
-                valueColor: AlwaysStoppedAnimation<Color>(
-                  HadhirColors.secondary,
-                ), // Green loading indicator
-              ),
-            )
-          : RefreshIndicator(
-              onRefresh: _loadDriverProfile,
-              child: SingleChildScrollView(
-                physics: const AlwaysScrollableScrollPhysics(),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    _buildProfileHeader(),
-                    _buildSection(
-                      title: localizations.driverTools,
-                      items: [
-                        _buildMenuItem(
-                          icon: Icons.account_balance_wallet,
-                          title: localizations.wallet,
-                          subtitle: localizations.viewEarningsAndBalance,
-                          iconColor:
-                              HadhirColors.secondary, // Green accent for wallet
-                          onTap: () {
-                            Navigator.push(
-                              context,
-                              MaterialPageRoute(
-                                builder: (context) => const WalletHomeScreen(),
-                              ),
-                            );
-                          },
-                        ),
-                        _buildMenuItem(
-                          icon: Icons.attach_money_outlined,
-                          title: localizations.earnings,
-                          subtitle: localizations.viewDailyAndWeeklyEarnings,
-                          iconColor: HadhirColors
-                              .secondary, // Green accent for earnings
-                          onTap: () {
-                            Navigator.push(
-                              context,
-                              MaterialPageRoute(
-                                builder: (context) => const EarningsScreen(),
-                              ),
-                            );
-                          },
-                        ),
-                        _buildMenuItem(
-                          icon: Icons.insights_outlined,
-                          title: 'أدائي',
-                          subtitle: 'معدلات الأداء وتقييمات العملاء',
-                          onTap: () => Navigator.push(
-                              context,
-                              MaterialPageRoute(
-                                builder: (_) => const DriverPerformanceScreen(),
-                              )),
-                        ),
-                        _buildMenuItem(
-                          icon: Icons.shield_outlined,
-                          title: 'الجودة والسلامة',
-                          subtitle: 'الملاحظات والاعتراضات',
-                          onTap: () => Navigator.push(
-                              context,
-                              MaterialPageRoute(
-                                  builder: (_) => const DriverQualityScreen())),
-                        ),
-                        if (widget.isDashing)
-                          _buildMenuItem(
-                            icon: Icons.stop_circle,
-                            title: localizations.wizzOff,
-                            enabled: false,
-                            subtitle: 'أوقف التوفر من الشاشة الرئيسية',
-                            onTap: _showStopDashDialog,
+      backgroundColor: _headerBackground,
+      body: AnnotatedRegion<SystemUiOverlayStyle>(
+        value: SystemUiOverlayStyle.dark,
+        child: SafeArea(
+          bottom: false,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _buildPageHeading(),
+              Expanded(
+                child: ColoredBox(
+                  color: Colors.white,
+                  child: _isLoading
+                      ? const Center(
+                          child: CircularProgressIndicator(
+                            valueColor: AlwaysStoppedAnimation<Color>(
+                              HadhirColors.secondary,
+                            ), // Green loading indicator
                           ),
-                      ],
-                    ),
-                    _buildSection(
-                      title: localizations.account,
-                      items: [
-                        _buildMenuItem(
-                          icon: Icons.payment_outlined,
-                          title: localizations.paymentMethods,
-                          enabled: false,
-                          iconColor:
-                              HadhirColors.darkGray, // Dark gray for sub-items
-                          onTap: () {
-                            Navigator.push(
-                              context,
-                              MaterialPageRoute(
-                                builder: (context) =>
-                                    const PaymentMethodsScreen(),
-                              ),
-                            );
-                          },
-                        ),
-                        _buildMenuItem(
-                          icon: Icons.account_balance_wallet_outlined,
-                          title: localizations.instantPay,
-                          subtitle: 'غير متاح حاليًا',
-                          enabled: false,
-                          iconColor: HadhirColors
-                              .secondary, // Green accent for instant pay
-                          onTap: () {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                content: Text(
-                                  'Instant payment setup would open here',
+                        )
+                      : RefreshIndicator(
+                          onRefresh: _loadDriverProfile,
+                          child: SingleChildScrollView(
+                            physics: const AlwaysScrollableScrollPhysics(),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                _buildProfileHeader(),
+                                _buildSection(
+                                  title: localizations.driverTools,
+                                  items: [
+                                    _buildMenuItem(
+                                      icon: Icons.account_balance_wallet,
+                                      title: localizations.wallet,
+                                      subtitle:
+                                          localizations.viewEarningsAndBalance,
+                                      iconColor: HadhirColors
+                                          .secondary, // Green accent for wallet
+                                      onTap: () {
+                                        Navigator.push(
+                                          context,
+                                          MaterialPageRoute(
+                                            builder: (context) =>
+                                                const WalletHomeScreen(),
+                                          ),
+                                        );
+                                      },
+                                    ),
+                                    _buildMenuItem(
+                                      icon: Icons.attach_money_outlined,
+                                      title: localizations.earnings,
+                                      subtitle: localizations
+                                          .viewDailyAndWeeklyEarnings,
+                                      iconColor: HadhirColors
+                                          .secondary, // Green accent for earnings
+                                      onTap: () {
+                                        Navigator.push(
+                                          context,
+                                          MaterialPageRoute(
+                                            builder: (context) =>
+                                                const EarningsScreen(),
+                                          ),
+                                        );
+                                      },
+                                    ),
+                                    _buildMenuItem(
+                                      icon: Icons.insights_outlined,
+                                      title: 'أدائي',
+                                      subtitle:
+                                          'معدلات الأداء وتقييمات العملاء',
+                                      onTap: () => Navigator.push(
+                                          context,
+                                          MaterialPageRoute(
+                                            builder: (_) =>
+                                                const DriverPerformanceScreen(),
+                                          )),
+                                    ),
+                                    _buildMenuItem(
+                                      icon: Icons.shield_outlined,
+                                      title: 'الجودة والسلامة',
+                                      subtitle: 'الملاحظات والاعتراضات',
+                                      onTap: () => Navigator.push(
+                                          context,
+                                          MaterialPageRoute(
+                                              builder: (_) =>
+                                                  const DriverQualityScreen())),
+                                    ),
+                                  ],
                                 ),
-                                backgroundColor:
-                                    HadhirColors.secondary, // Green snackbar
-                              ),
-                            );
-                          },
-                        ),
-                      ],
-                    ),
-                    _buildSection(
-                      title: localizations.vehicleAndEquipment,
-                      items: [
-                        _buildMenuItem(
-                          icon: Icons.directions_car_outlined,
-                          title: 'مركباتي',
-                          iconColor:
-                              HadhirColors.darkGray, // Dark gray for sub-items
-                          onTap: () {
-                            Navigator.push(
-                              context,
-                              MaterialPageRoute(
-                                builder: (context) => const VehicleInfoScreen(),
-                              ),
-                            );
-                          },
-                        ),
-                        _buildMenuItem(
-                          icon: Icons.local_shipping_outlined,
-                          title: localizations.deliveryEquipment,
-                          enabled: false,
-                          iconColor:
-                              HadhirColors.darkGray, // Dark gray for sub-items
-                          onTap: () {
-                            Navigator.push(
-                              context,
-                              MaterialPageRoute(
-                                builder: (context) =>
-                                    const DeliveryEquipmentScreen(),
-                              ),
-                            );
-                          },
-                        ),
-                        _buildMenuItem(
-                          icon: Icons.phone_android_outlined,
-                          title: localizations.phoneNumber,
-                          enabled: false,
-                          subtitle:
-                              _driverProfile?.phone ?? localizations.notSet,
-                          iconColor:
-                              HadhirColors.darkGray, // Dark gray for sub-items
-                          onTap: () {
-                            _showPhoneUpdateDialog();
-                          },
-                        ),
-                      ],
-                    ),
-                    _buildSection(
-                      title: localizations.safety,
-                      items: [
-                        _buildMenuItem(
-                          icon: Icons.security_outlined,
-                          title: localizations.safetyToolkit,
-                          enabled: false,
-                          iconColor:
-                              HadhirColors.secondary, // Green accent for safety
-                          onTap: () {
-                            _showSafetyDialog();
-                          },
-                        ),
-                        _buildMenuItem(
-                          icon: Icons.contact_emergency_outlined,
-                          title: localizations.emergencyContacts,
-                          enabled: false,
-                          iconColor:
-                              HadhirColors.darkGray, // Dark gray for sub-items
-                          onTap: () {
-                            Navigator.push(
-                              context,
-                              MaterialPageRoute(
-                                builder: (context) =>
-                                    const EmergencyContactsScreen(),
-                              ),
-                            );
-                          },
-                        ),
-                        _buildMenuItem(
-                          icon: Icons.verified_user_outlined,
-                          title: localizations.identityVerification,
-                          enabled: false,
-                          subtitle: _getVerificationStatus(),
-                          iconColor:
-                              HadhirColors.darkGray, // Dark gray for sub-items
-                          onTap: () {
-                            Navigator.push(
-                              context,
-                              MaterialPageRoute(
-                                builder: (context) =>
-                                    const IdentityVerificationScreen(),
-                              ),
-                            );
-                          },
-                        ),
-                      ],
-                    ),
-                    _buildSection(
-                      title: localizations.support,
-                      items: [
-                        _buildMenuItem(
-                          icon: Icons.chat_bubble_outline,
-                          title: localizations.liveChat,
-                          subtitle: localizations.chatWithOurSupportTeam,
-                          iconColor: HadhirColors
-                              .secondary, // Green accent for support
-                          onTap: () {
-                            Navigator.push(
-                              context,
-                              MaterialPageRoute(
-                                builder: (context) => const LiveChatScreen(),
-                              ),
-                            );
-                          },
-                        ),
-                      ],
-                    ),
-                    _buildSection(
-                      title: localizations.legal,
-                      items: [
-                        _buildMenuItem(
-                            icon: Icons.policy_outlined,
-                            title: 'سياسة الاستخدام',
-                            onTap: () => Navigator.push(
-                                context,
-                                MaterialPageRoute(
-                                    builder: (_) =>
-                                        const ApplicationLegalScreen(
-                                            documentId: 'USAGE')))),
-                        _buildMenuItem(
-                            icon: Icons.assignment_return_outlined,
-                            title: 'التعذر والعودة والسلامة',
-                            onTap: () => Navigator.push(
-                                context,
-                                MaterialPageRoute(
-                                    builder: (_) =>
-                                        const ApplicationLegalScreen(
-                                            documentId: 'CANCELLATION')))),
-                        _buildMenuItem(
-                          icon: Icons.description_outlined,
-                          title: localizations.termsOfService,
-                          onTap: () => Navigator.push(
-                              context,
-                              MaterialPageRoute(
-                                  builder: (_) => const ApplicationLegalScreen(
-                                      documentId: 'TERMS'))),
-                        ),
-                        _buildMenuItem(
-                          icon: Icons.privacy_tip_outlined,
-                          title: localizations.privacyPolicy,
-                          onTap: () => Navigator.push(
-                              context,
-                              MaterialPageRoute(
-                                  builder: (_) => const ApplicationLegalScreen(
-                                      documentId: 'PRIVACY'))),
-                        ),
-                      ],
-                    ),
-                    _buildSection(
-                      title: localizations.app,
-                      items: [
-                        _buildMenuItem(
-                            icon: Icons.volume_up_outlined,
-                            title: 'اختبار صوت العروض',
-                            onTap: () => showOfferSoundTestSheet(context)),
-                        _buildMenuItem(
-                          icon: Icons.settings_outlined,
-                          title: localizations.settings,
-                          enabled: false,
-                          iconColor:
-                              HadhirColors.darkGray, // Dark gray for sub-items
-                          onTap: () {
-                            Navigator.push(
-                              context,
-                              MaterialPageRoute(
-                                builder: (context) => const AppSettingsScreen(),
-                              ),
-                            );
-                          },
-                        ),
-                        if (kDebugMode)
-                          _buildMenuItem(
-                            icon: Icons.palette_outlined,
-                            title: 'Arctic Cyan Colors',
-                            subtitle: 'View the new color system',
-                            iconColor: HadhirColors
-                                .darkGray, // Dark gray for sub-items
-                            onTap: () {
-                              Navigator.push(
-                                context,
-                                MaterialPageRoute(
-                                  builder: (context) => const ArcticCyanDemo(),
+                                _buildSection(
+                                  title: 'المركبات',
+                                  items: [
+                                    _buildMenuItem(
+                                      icon: Icons.directions_car_outlined,
+                                      title: 'مركباتي',
+                                      iconColor: HadhirColors
+                                          .darkGray, // Dark gray for sub-items
+                                      onTap: () {
+                                        Navigator.push(
+                                          context,
+                                          MaterialPageRoute(
+                                            builder: (context) =>
+                                                const VehicleInfoScreen(),
+                                          ),
+                                        );
+                                      },
+                                    ),
+                                  ],
                                 ),
-                              );
-                            },
-                          ),
-                        if (kDebugMode)
-                          _buildMenuItem(
-                            icon: Icons.apps_rounded,
-                            title: 'App Icon Preview',
-                            subtitle: 'View Wizz logo app icons',
-                            iconColor: HadhirColors
-                                .darkGray, // Dark gray for sub-items
-                            onTap: () {
-                              Navigator.push(
-                                context,
-                                MaterialPageRoute(
-                                  builder: (context) => const AppIconPreview(),
+                                _buildSection(
+                                  title: localizations.support,
+                                  items: [
+                                    _buildMenuItem(
+                                      icon: Icons.chat_bubble_outline,
+                                      title: localizations.liveChat,
+                                      subtitle:
+                                          localizations.chatWithOurSupportTeam,
+                                      iconColor: HadhirColors
+                                          .secondary, // Green accent for support
+                                      onTap: () {
+                                        Navigator.push(
+                                          context,
+                                          MaterialPageRoute(
+                                            builder: (context) =>
+                                                const LiveChatScreen(),
+                                          ),
+                                        );
+                                      },
+                                    ),
+                                  ],
                                 ),
-                              );
-                            },
-                          ),
-                        if (kDebugMode)
-                          _buildMenuItem(
-                            icon: Icons.auto_awesome,
-                            title: 'WIZZ Logo Demo',
-                            subtitle: 'Complete logo showcase',
-                            iconColor:
-                                HadhirColors.brandingOrange, // Orange for demo
-                            onTap: () {
-                              Navigator.push(
-                                context,
-                                MaterialPageRoute(
-                                  builder: (context) => const WizzLogoDemo(),
+                                _buildSection(
+                                  title: localizations.legal,
+                                  items: [
+                                    _buildMenuItem(
+                                        icon: Icons.policy_outlined,
+                                        title: 'سياسة الاستخدام',
+                                        onTap: () => Navigator.push(
+                                            context,
+                                            MaterialPageRoute(
+                                                builder: (_) =>
+                                                    const ApplicationLegalScreen(
+                                                        documentId: 'USAGE')))),
+                                    _buildMenuItem(
+                                        icon: Icons.assignment_return_outlined,
+                                        title: 'التعذر والعودة والسلامة',
+                                        onTap: () => Navigator.push(
+                                            context,
+                                            MaterialPageRoute(
+                                                builder: (_) =>
+                                                    const ApplicationLegalScreen(
+                                                        documentId:
+                                                            'CANCELLATION')))),
+                                    _buildMenuItem(
+                                      icon: Icons.description_outlined,
+                                      title: localizations.termsOfService,
+                                      onTap: () => Navigator.push(
+                                          context,
+                                          MaterialPageRoute(
+                                              builder: (_) =>
+                                                  const ApplicationLegalScreen(
+                                                      documentId: 'TERMS'))),
+                                    ),
+                                    _buildMenuItem(
+                                      icon: Icons.privacy_tip_outlined,
+                                      title: localizations.privacyPolicy,
+                                      onTap: () => Navigator.push(
+                                          context,
+                                          MaterialPageRoute(
+                                              builder: (_) =>
+                                                  const ApplicationLegalScreen(
+                                                      documentId: 'PRIVACY'))),
+                                    ),
+                                  ],
                                 ),
-                              );
-                            },
-                          ),
-                        if (kDebugMode)
-                          _buildMenuItem(
-                            icon: Icons.photo_library,
-                            title: 'WIZZ Logo Showcase',
-                            subtitle: 'Official SVG & App Icons',
-                            iconColor: HadhirColors
-                                .secondary, // Green for official showcase
-                            onTap: () {
-                              Navigator.push(
-                                context,
-                                MaterialPageRoute(
-                                  builder: (context) =>
-                                      const WizzLogoShowcase(),
+                                _buildSection(
+                                  title: localizations.app,
+                                  items: [
+                                    SwitchListTile(
+                                      secondary:
+                                          const Icon(Icons.volume_up_outlined),
+                                      title:
+                                          const Text('صوت العروض داخل التطبيق'),
+                                      value: _offerSoundEnabled ?? false,
+                                      onChanged: _offerSoundEnabled == null ||
+                                              _savingOfferSound
+                                          ? null
+                                          : _setOfferSound,
+                                    ),
+                                    _buildMenuItem(
+                                      icon: Icons.info_outline,
+                                      title: localizations.about,
+                                      subtitle: 'معلومات تطبيق السائق',
+                                      iconColor: HadhirColors
+                                          .darkGray, // Dark gray for sub-items
+                                      onTap: () {
+                                        _showAboutDialog();
+                                      },
+                                    ),
+                                  ],
                                 ),
-                              );
-                            },
-                          ),
-                        _buildMenuItem(
-                          icon: Icons.info_outline,
-                          title: localizations.about,
-                          subtitle: 'معلومات تطبيق السائق',
-                          iconColor:
-                              HadhirColors.darkGray, // Dark gray for sub-items
-                          onTap: () {
-                            _showAboutDialog();
-                          },
-                        ),
-                      ],
-                    ),
-                    Padding(
-                        padding: const EdgeInsets.fromLTRB(20, 20, 20, 8),
-                        child: OutlinedButton.icon(
-                            onPressed: _showSignOutDialog,
-                            icon: const Icon(Icons.logout_rounded, size: 20),
-                            label: Text(localizations.signOut),
-                            style: OutlinedButton.styleFrom(
-                                foregroundColor: const Color(0xFFB42318),
-                                backgroundColor: Colors.white,
-                                minimumSize: const Size(double.infinity, 52),
-                                side:
-                                    const BorderSide(color: Color(0xFFF0D6D3)),
-                                shape: RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.circular(14))))),
-                    const SizedBox(height: 20),
-                  ],
+                                Padding(
+                                    padding: const EdgeInsets.fromLTRB(
+                                        20, 20, 20, 8),
+                                    child: OutlinedButton.icon(
+                                        onPressed: _showSignOutDialog,
+                                        icon: const Icon(Icons.logout_rounded,
+                                            size: 20),
+                                        label: Text(localizations.signOut),
+                                        style: OutlinedButton.styleFrom(
+                                            foregroundColor:
+                                                const Color(0xFFB42318),
+                                            backgroundColor: Colors.white,
+                                            minimumSize:
+                                                const Size(double.infinity, 52),
+                                            side: const BorderSide(
+                                                color: Color(0xFFF0D6D3)),
+                                            shape: RoundedRectangleBorder(
+                                                borderRadius:
+                                                    BorderRadius.circular(
+                                                        14))))),
+                                const SizedBox(height: 20),
+                              ],
+                            ),
+                          )),
                 ),
-              )),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 
+  Widget _buildPageHeading() => ColoredBox(
+        color: _headerBackground,
+        child: Padding(
+          padding: const EdgeInsetsDirectional.fromSTEB(12, 8, 12, 2),
+          child: Row(
+            children: [
+              IconButton(
+                tooltip: 'العودة إلى الخريطة',
+                onPressed: () => ref.read(selectedTabProvider.notifier).state =
+                    DriverTabs.home,
+                color: _navy,
+                icon: const Icon(Icons.arrow_back_ios_new, size: 18),
+              ),
+              const Expanded(
+                child: Text('الرئيسية',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: _navy,
+                      fontSize: 27,
+                      fontWeight: FontWeight.w700,
+                    )),
+              ),
+              IconButton(
+                tooltip: 'تحديث الحساب',
+                onPressed: _isLoading ? null : _loadDriverProfile,
+                color: _navy,
+                icon: const Icon(Icons.refresh_rounded),
+              ),
+            ],
+          ),
+        ),
+      );
+
+  static const _headerBackground = Color(0xFFF0F4FA);
+  static const _divider = Color(0xFFE3EAF3);
   static const _navy = Color(0xFF00296B);
   static const _muted = Color(0xFF667085);
+
+  bool _uploadingProfilePhoto = false;
+
+  Future<void> _changeProfilePhoto(DriverProfile profile) async {
+    if (_uploadingProfilePhoto) return;
+    setState(() => _uploadingProfilePhoto = true);
+    try {
+      final photo = await captureDriverSelfie();
+      if (!mounted || photo == null) return;
+      final response = await DocumentUploadService().uploadDocumentFromData(
+        fileName: photo['name']!,
+        contentType: photo['type']!,
+        base64Content: photo['content']!,
+        documentType: 'profile_selfie',
+        phoneNumber: profile.phone,
+      );
+      if (response['success'] != true) throw StateError('Upload failed');
+      if (!mounted) return;
+      await _loadDriverProfile(silent: true);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('أُرسلت الصورة للمراجعة.')),
+        );
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+              content: Text(
+                  'تعذّر رفع الصورة. تحقق من الكاميرا والاتصال ثم حاول مجددًا.')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _uploadingProfilePhoto = false);
+    }
+  }
 
   Widget _buildProfileHeader() {
     final profile = _driverProfile;
     final hasRating = (profile?.customerRatingCount ?? 0) > 0;
     return Container(
-        margin: const EdgeInsets.fromLTRB(20, 24, 20, 16),
-        decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(20),
-            border: Border.all(color: const Color(0xFFEAECF0))),
-        clipBehavior: Clip.antiAlias,
+        decoration: const BoxDecoration(
+          color: _headerBackground,
+          border: Border(bottom: BorderSide(color: _divider)),
+        ),
         child: Material(
             color: Colors.transparent,
             child: InkWell(
@@ -561,125 +476,105 @@ class _MoreTabState extends ConsumerState<MoreTab> with WidgetsBindingObserver {
                 await Navigator.push(
                     context,
                     MaterialPageRoute(
-                        builder: (_) => const AccountDetailsScreen()));
+                        builder: (_) => AccountDetailsScreen(
+                              buildAvatar: (profile) =>
+                                  _buildProfileAvatar(profile: profile),
+                              changePhoto: _changeProfilePhoto,
+                            )));
                 if (mounted) await _loadDriverProfile(silent: true);
               },
               child: Padding(
-                  padding: const EdgeInsets.all(18),
+                  padding: const EdgeInsets.fromLTRB(24, 10, 24, 16),
                   child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        Row(children: [
-                          _buildProfileAvatar(),
-                          const SizedBox(width: 14),
-                          Expanded(
-                              child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                Text(
-                                    profile?.name.trim().isNotEmpty == true
-                                        ? profile!.name
-                                        : 'حساب السائق',
-                                    style: const TextStyle(
-                                        fontSize: 19,
-                                        fontWeight: FontWeight.w700,
-                                        color: Color(0xFF182230))),
-                                const SizedBox(height: 5),
-                                Text(
-                                    profile == null
-                                        ? 'تعذر تحميل بيانات الحساب'
-                                        : 'عرض معلومات الحساب وتحديثها',
-                                    style: const TextStyle(
-                                        fontSize: 12,
-                                        height: 1.5,
-                                        color: _muted)),
-                              ])),
-                          const SizedBox(width: 6),
-                          const Icon(Icons.chevron_left_rounded,
-                              textDirection: TextDirection.ltr,
-                              color: Color(0xFF98A2B3),
-                              size: 20),
-                        ]),
-                        const SizedBox(height: 16),
-                        const Divider(height: 1, color: Color(0xFFEAECF0)),
-                        const SizedBox(height: 14),
-                        Wrap(
-                            spacing: 12,
-                            runSpacing: 8,
+                        Row(
+                          children: [
+                            _buildProfileAvatar(size: 70),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Text(
+                                profile?.name.trim().isNotEmpty == true
+                                    ? profile!.name
+                                    : 'حساب السائق',
+                                style: const TextStyle(
+                                  fontSize: 25,
+                                  fontWeight: FontWeight.w700,
+                                  color: _navy,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        Align(
+                          alignment: AlignmentDirectional.centerStart,
+                          child: Wrap(
                             crossAxisAlignment: WrapCrossAlignment.center,
+                            spacing: 10,
+                            runSpacing: 4,
                             children: [
                               if (hasRating)
                                 Semantics(
                                   label:
                                       'تقييم الزبائن ${profile!.rating.toStringAsFixed(1)} من 5',
-                                  child: Container(
-                                    padding: const EdgeInsets.symmetric(
-                                        horizontal: 0, vertical: 4),
-                                    child: Row(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          const Icon(Icons.star_rounded,
-                                              color: Color(0xFFB77900),
-                                              size: 19),
-                                          const SizedBox(width: 6),
-                                          Text(
-                                              profile.rating.toStringAsFixed(1),
-                                              textDirection: TextDirection.ltr,
-                                              style: const TextStyle(
-                                                  fontSize: 17,
-                                                  fontWeight: FontWeight.w700,
-                                                  color: _navy)),
-                                        ]),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      const Icon(Icons.star_rounded,
+                                          color: Color(0xFFB77900), size: 17),
+                                      const SizedBox(width: 4),
+                                      Text(profile.rating.toStringAsFixed(1),
+                                          textDirection: TextDirection.ltr,
+                                          style: const TextStyle(
+                                              color: _navy,
+                                              fontSize: 15,
+                                              fontWeight: FontWeight.w700)),
+                                    ],
                                   ),
                                 )
                               else
-                                Text(
-                                    profile == null
-                                        ? 'تعذر تحميل التقييم'
-                                        : '—',
-                                    style: const TextStyle(
-                                        fontSize: 12, color: _muted)),
-                              if (profile != null)
-                                Container(
-                                    padding: const EdgeInsets.symmetric(
-                                        horizontal: 8, vertical: 4),
-                                    decoration: BoxDecoration(
-                                        color: const Color(0xFFF0F4FA),
-                                        borderRadius: BorderRadius.circular(7)),
-                                    child: Text(_getVerificationStatus(),
-                                        style: const TextStyle(
-                                            fontSize: 11,
-                                            color: _navy,
-                                            fontWeight: FontWeight.w600))),
-                            ]),
-                        if (profile?.createdAt != null)
-                          Padding(
-                              padding: const EdgeInsets.only(top: 10),
-                              child: Text('انضممت في ${_getJoinedDate()}',
-                                  style: const TextStyle(
-                                      fontSize: 11, color: _muted))),
+                                const Text('—',
+                                    style: TextStyle(color: _muted)),
+                              Text(
+                                profile == null
+                                    ? 'تعذر تحميل بيانات الحساب'
+                                    : _getVerificationStatus(),
+                                style: const TextStyle(
+                                    color: _navy,
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600),
+                              ),
+                            ],
+                          ),
+                        ),
+                        if (profile != null) ...[
+                          const SizedBox(height: 14),
+                          OutlinedButton.icon(
+                            key: _photoButtonKey,
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: _navy,
+                              side: const BorderSide(color: _divider),
+                            ),
+                            onPressed: _uploadingProfilePhoto
+                                ? null
+                                : () => _changeProfilePhoto(profile),
+                            icon: const Icon(Icons.camera_alt_outlined),
+                            label: Text(_uploadingProfilePhoto
+                                ? 'جارٍ رفع الصورة…'
+                                : 'تغيير الصورة الشخصية'),
+                          ),
+                          if (profile.photoReviewStatus == 'PENDING_REVIEW')
+                            const Text('الصورة الجديدة بانتظار المراجعة.'),
+                          if (profile.photoReviewStatus == 'REJECTED')
+                            const Text(
+                                'تحتاج الصورة إلى تصحيح. التقط صورة جديدة.'),
+                          if (!profile.hasApprovedProfilePhoto)
+                            const Text(
+                                'ارفع صورة شخصية واضحة. يلزم اعتمادها لتتمكن من قبول الطلبات.'),
+                        ],
                       ])),
             )));
-  }
-
-  String _getJoinedDate() {
-    final date = _driverProfile?.createdAt;
-    if (date == null) return 'تاريخ غير متاح';
-    const months = [
-      'يناير',
-      'فبراير',
-      'مارس',
-      'أبريل',
-      'مايو',
-      'يونيو',
-      'يوليو',
-      'أغسطس',
-      'سبتمبر',
-      'أكتوبر',
-      'نوفمبر',
-      'ديسمبر'
-    ];
-    return '${months[date.month - 1]} ${date.year}';
   }
 
   String _getVerificationStatus() {
@@ -689,32 +584,32 @@ class _MoreTabState extends ConsumerState<MoreTab> with WidgetsBindingObserver {
         : localizations.pendingVerification;
   }
 
-  Widget _buildProfileAvatar() {
-    final photo = _driverProfile?.profilePhoto;
-    if (photo == null || photo.isEmpty) return _buildDefaultAvatar();
+  Widget _buildProfileAvatar({DriverProfile? profile, double size = 54}) {
+    final photo = (profile ?? _driverProfile)?.profilePhoto;
+    if (photo == null || photo.isEmpty) return _buildDefaultAvatar(size);
     final image = photo.startsWith('data:')
         ? Image.memory(_getImageBytesFromDataUrl(photo),
-            width: 54,
-            height: 54,
+            width: size,
+            height: size,
             fit: BoxFit.cover,
-            errorBuilder: (_, __, ___) => _buildDefaultAvatar())
+            errorBuilder: (_, __, ___) => _buildDefaultAvatar(size))
         : Image.network(photo,
-            width: 54,
-            height: 54,
+            width: size,
+            height: size,
             fit: BoxFit.cover,
-            errorBuilder: (_, __, ___) => _buildDefaultAvatar(),
+            errorBuilder: (_, __, ___) => _buildDefaultAvatar(size),
             loadingBuilder: (_, child, progress) =>
-                progress == null ? child : _buildDefaultAvatar());
-    return ClipRRect(borderRadius: BorderRadius.circular(16), child: image);
+                progress == null ? child : _buildDefaultAvatar(size));
+    return ClipOval(child: image);
   }
 
-  Widget _buildDefaultAvatar() => Container(
-      width: 54,
-      height: 54,
-      decoration: BoxDecoration(
-          color: const Color(0xFFF0F4FA),
-          borderRadius: BorderRadius.circular(16)),
-      child: const Icon(Icons.person_outline_rounded, size: 30, color: _navy));
+  Widget _buildDefaultAvatar(double size) => Container(
+      width: size,
+      height: size,
+      decoration:
+          BoxDecoration(color: const Color(0xFFF0F4FA), shape: BoxShape.circle),
+      child:
+          Icon(Icons.person_outline_rounded, size: size * .55, color: _navy));
 
   Uint8List _getImageBytesFromDataUrl(String dataUrl) {
     try {
@@ -725,35 +620,23 @@ class _MoreTabState extends ConsumerState<MoreTab> with WidgetsBindingObserver {
   }
 
   Widget _buildSection({required String title, required List<Widget> items}) =>
-      Padding(
-        padding: const EdgeInsets.fromLTRB(20, 6, 20, 16),
-        child:
-            Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
           Padding(
-              padding: const EdgeInsets.fromLTRB(4, 0, 4, 10),
-              child: Text(title,
-                  style: const TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w700,
-                      color: _muted))),
-          Container(
-              clipBehavior: Clip.antiAlias,
-              decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(18),
-                  border: Border.all(color: const Color(0xFFEAECF0))),
-              child: Column(children: [
-                for (var i = 0; i < items.length; i++) ...[
-                  if (i > 0)
-                    const Divider(
-                        height: 1,
-                        indent: 16,
-                        endIndent: 16,
-                        color: Color(0xFFF0F2F5)),
-                  items[i],
-                ]
-              ])),
-        ]),
+            padding: const EdgeInsets.fromLTRB(24, 22, 24, 6),
+            child: Text(title,
+                style: const TextStyle(
+                    fontSize: 13, fontWeight: FontWeight.w700, color: _muted)),
+          ),
+          for (var i = 0; i < items.length; i++) ...[
+            if (i > 0)
+              const Divider(
+                  height: 1, indent: 24, endIndent: 24, color: _divider),
+            items[i],
+          ],
+          const Divider(height: 1, indent: 24, endIndent: 24, color: _divider),
+        ],
       );
 
   Widget _buildMenuItem(
@@ -762,14 +645,13 @@ class _MoreTabState extends ConsumerState<MoreTab> with WidgetsBindingObserver {
           String? subtitle,
           Widget? trailing,
           Color? iconColor,
-          required VoidCallback onTap,
-          bool enabled = true}) =>
+          VoidCallback? onTap}) =>
       Material(
         color: Colors.white,
         child: InkWell(
-          onTap: enabled ? onTap : null,
+          onTap: onTap,
           child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 15),
+              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
               child: Row(children: [
                 Container(
                     width: 36,
@@ -777,9 +659,7 @@ class _MoreTabState extends ConsumerState<MoreTab> with WidgetsBindingObserver {
                     decoration: BoxDecoration(
                         color: const Color(0xFFF0F4FA),
                         borderRadius: BorderRadius.circular(11)),
-                    child: Icon(icon,
-                        size: 20,
-                        color: enabled ? _navy : const Color(0xFF98A2B3))),
+                    child: Icon(icon, size: 20, color: _navy)),
                 const SizedBox(width: 12),
                 Expanded(
                     child: Column(
@@ -789,26 +669,18 @@ class _MoreTabState extends ConsumerState<MoreTab> with WidgetsBindingObserver {
                           style: TextStyle(
                               fontSize: 15,
                               fontWeight: FontWeight.w600,
-                              color:
-                                  enabled ? const Color(0xFF182230) : _muted)),
+                              color: const Color(0xFF182230))),
                       if (subtitle != null) ...[
                         const SizedBox(height: 4),
                         Text(subtitle,
                             style: const TextStyle(
                                 fontSize: 12, height: 1.5, color: _muted))
                       ],
-                      if (!enabled &&
-                          !(subtitle?.contains('غير متاح') ?? false)) ...[
-                        const SizedBox(height: 4),
-                        const Text('غير متاح حاليًا',
-                            style: TextStyle(
-                                fontSize: 12, height: 1.5, color: _muted)),
-                      ],
                     ])),
                 const SizedBox(width: 8),
                 if (trailing != null)
                   trailing
-                else if (enabled)
+                else if (onTap != null)
                   const Icon(Icons.chevron_left_rounded,
                       textDirection: TextDirection.ltr,
                       size: 18,
@@ -817,129 +689,58 @@ class _MoreTabState extends ConsumerState<MoreTab> with WidgetsBindingObserver {
         ),
       );
 
-  void _showPhoneUpdateDialog() {
-    final TextEditingController phoneController = TextEditingController();
-    // Capture the parent context to safely use after awaits
-    final parentContext = context;
-    showDialog(
-      context: parentContext,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Update Phone Number'),
-        content: TextField(
-          controller: phoneController,
-          decoration: const InputDecoration(
-            labelText: 'Phone Number',
-            hintText: '+964 123 456 7890',
-            prefixText: '+964 ',
-          ),
-          keyboardType: TextInputType.phone,
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext),
-            child: const Text('Cancel'),
-          ),
-          TextButton(
-            onPressed: () async {
-              if (phoneController.text.isNotEmpty) {
-                Navigator.pop(dialogContext);
-                final success = await DriverService.updatePhoneNumber(
-                  phoneController.text,
-                );
-                if (!parentContext.mounted) return;
-                ScaffoldMessenger.of(parentContext).showSnackBar(
-                  SnackBar(
-                    content: Text(
-                      success
-                          ? 'Phone number updated successfully'
-                          : 'Failed to update phone number',
-                    ),
-                    backgroundColor: success
-                        ? HadhirColors.secondary
-                        : AppColors.error, // Green for success
-                  ),
-                );
-                if (success) _loadDriverProfile();
-              }
-            },
-            child: const Text('Update'),
-          ),
-        ],
-      ),
-    );
-  }
-
-  void _showSafetyDialog() {
-    final localizations = AppLocalizations.of(context)!;
-    showDialog(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(localizations.safetyToolkit),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              leading: const Icon(Icons.phone, color: AppColors.error),
-              title: Text(localizations.emergencyCall),
-              subtitle: Text(localizations.call911),
-              onTap: () {
-                Navigator.pop(context);
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(
-                    content: Text('Emergency calling feature'),
-                    backgroundColor: AppColors.error,
-                  ),
-                );
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.location_on, color: AppColors.primary),
-              title: Text(localizations.shareLocation),
-              subtitle: Text(localizations.shareWithEmergencyContact),
-              onTap: () {
-                Navigator.pop(context);
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(content: Text('Location sharing enabled')),
-                );
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.report, color: AppColors.warning),
-              title: Text(localizations.reportIssue),
-              subtitle: Text(localizations.reportSafetyConcern),
-              onTap: () {
-                Navigator.pop(context);
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(content: Text('Report safety issue')),
-                );
-              },
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: Text(localizations.close),
-          ),
-        ],
-      ),
-    );
-  }
-
   void _showAboutDialog() {
-    final localizations = AppLocalizations.of(context)!;
-    showDialog(
+    final about = ApplicationLegalService.instance.load(refresh: true);
+    showModalBottomSheet<void>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: Text(localizations.aboutWizzDriver),
-        content: const Text(
-            'تطبيق ويز للسائق\n\nمتابعة الرحلات والأرباح والمحفظة، والوصول إلى الدعم ومعلومات الحساب.'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: Text(localizations.close),
+      showDragHandle: true,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (context) => Directionality(
+        textDirection: TextDirection.rtl,
+        child: FractionallySizedBox(
+          heightFactor: .72,
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(24, 4, 24, 24),
+            children: [
+              Text('حول التطبيق',
+                  style: Theme.of(context).textTheme.titleLarge),
+              const SizedBox(height: 28),
+              Center(
+                child: Image.asset(
+                  'assets/images/wizz-wordmark-blue.png',
+                  width: 136,
+                  semanticLabel: 'ويز',
+                ),
+              ),
+              const SizedBox(height: 12),
+              const Text(
+                'شركة الانطلاق الخاطف',
+                textAlign: TextAlign.center,
+                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18),
+              ),
+              const SizedBox(height: 24),
+              FutureBuilder(
+                future: about,
+                builder: (context, snapshot) {
+                  if (snapshot.connectionState != ConnectionState.done) {
+                    return const Center(child: CircularProgressIndicator());
+                  }
+                  final sections =
+                      snapshot.data?.document('USAGE')['sections'] as List?;
+                  final descriptions = sections
+                      ?.where((section) => section['heading'] == 'حول التطبيق')
+                      .map((section) => section['body'] as String);
+                  return Text(
+                    descriptions?.firstOrNull ??
+                        'تطبيق ويز للسائق لمتابعة الرحلات والأرباح والمحفظة والوصول إلى الدعم.',
+                    style: const TextStyle(height: 1.7),
+                  );
+                },
+              ),
+            ],
           ),
-        ],
+        ),
       ),
     );
   }
@@ -1020,54 +821,5 @@ class _MoreTabState extends ConsumerState<MoreTab> with WidgetsBindingObserver {
         );
       }
     }
-  }
-
-  void _showStopDashDialog() {
-    showDialog(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Row(
-          children: [
-            Icon(Icons.stop_circle, color: AppColors.error),
-            SizedBox(width: 8),
-            Text('WIZZ off'),
-          ],
-        ),
-        content: const Text(
-          'Are you sure you want to stop your dash? You won\'t receive any new delivery opportunities.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Cancel'),
-          ),
-          ElevatedButton(
-            onPressed: () {
-              Navigator.pop(context);
-              _stopDash();
-            },
-            style: ElevatedButton.styleFrom(
-              backgroundColor: AppColors.error,
-              foregroundColor: AppColors.white,
-            ),
-            child: const Text('WIZZ off'),
-          ),
-        ],
-      ),
-    );
-  }
-
-  void _stopDash() {
-    if (widget.onDashStatusChanged != null) {
-      widget.onDashStatusChanged!(false);
-    }
-
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('Dash stopped. Have a great day!'),
-        backgroundColor: AppColors.success,
-        duration: Duration(seconds: 3),
-      ),
-    );
   }
 }

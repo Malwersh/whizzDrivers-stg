@@ -46,13 +46,13 @@ void main() {
   });
 
   testWidgets(
-      'profile separates rating and join date without manufactured rating',
+      'profile header hides join date and does not invent a rating',
       (tester) async {
     await tester.pumpWidget(app(MoreTab(loadProfile: () async => profile())));
     await tester.pumpAndSettle();
     expect(find.text('Mohammed Daash'), findsOneWidget);
     expect(find.text('—'), findsOneWidget);
-    expect(find.text('انضممت في أكتوبر 2026'), findsOneWidget);
+    expect(find.textContaining('انضممت'), findsNothing);
     expect(find.textContaining('Driver since'), findsNothing);
     expect(find.textContaining('4.9'), findsNothing);
     expect(find.byTooltip('تحديث الحساب'), findsOneWidget);
@@ -125,7 +125,7 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
   testWidgets(
-      'unsupported menu entries cannot open dummy pages or claim actions succeeded',
+      'unsupported menu entries are hidden',
       (tester) async {
     final routes = <Route<dynamic>>[];
     final observer = _Observer(routes);
@@ -150,15 +150,7 @@ void main() {
       local.settings,
       local.wizzOff
     ]) {
-      await tester.scrollUntilVisible(find.text(title), 250,
-          scrollable: find.byType(Scrollable).first);
-      await tester.pumpAndSettle();
-      await tester.ensureVisible(find.text(title));
-      await tester.pumpAndSettle();
-      final row = find
-          .ancestor(of: find.text(title), matching: find.byType(InkWell))
-          .first;
-      expect(tester.widget<InkWell>(row).onTap, isNull, reason: title);
+      expect(find.text(title, skipOffstage: false), findsNothing, reason: title);
     }
     expect(routes.length, 1);
     expect(find.text('Zain Cash'), findsNothing);

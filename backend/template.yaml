@@ -3,6 +3,14 @@ Transform: AWS::Serverless-2016-10-31
 Description: Drivers API (staging)
 
 Parameters:
+  DriverNameChangeRequestsEnabled:
+    Type: String
+    Default: "false"
+    AllowedValues: ["true", "false"]
+  DriverApprovedPhotoRequired:
+    Type: String
+    Default: "false"
+    AllowedValues: ["true", "false"]
   Environment:
     Type: String
     Default: staging
@@ -106,6 +114,8 @@ Resources:
       Description: Drivers backend API
       Environment:
         Variables:
+          DRIVER_NAME_CHANGE_REQUESTS_ENABLED: !Ref DriverNameChangeRequestsEnabled
+          DRIVER_APPROVED_PHOTO_REQUIRED: !Ref DriverApprovedPhotoRequired
           LEGAL_SETTINGS_TABLE: staging-PlatformStaff
           DRIVER_TABLE: !ImportValue
             Fn::Sub: 'Drivers-Tables-${Environment}-DriversTableName'

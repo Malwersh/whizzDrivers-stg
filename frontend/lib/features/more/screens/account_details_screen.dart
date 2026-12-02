@@ -1,14 +1,25 @@
+import 'dart:convert';
+import 'package:file_picker/file_picker.dart';
+import 'package:image_picker/image_picker.dart';
+import '../../../services/document_upload_service.dart';
 import 'registration_details_widgets.dart';
 import 'package:flutter/material.dart';
 import '../../../models/driver_profile.dart';
 import '../../../services/driver_service.dart';
 import 'delete_account_screen.dart';
 import 'driver_performance_screen.dart';
+import 'live_chat_screen.dart';
 
 class AccountDetailsScreen extends StatefulWidget {
   final Future<DriverProfile?> Function()? loadProfile;
-  final Future<bool> Function(DriverProfile)? saveProfile;
-  const AccountDetailsScreen({super.key, this.loadProfile, this.saveProfile});
+  final Widget Function(DriverProfile)? buildAvatar;
+  final Future<void> Function(DriverProfile)? changePhoto;
+  const AccountDetailsScreen({
+    super.key,
+    this.loadProfile,
+    this.buildAvatar,
+    this.changePhoto,
+  });
   @override
   State<AccountDetailsScreen> createState() => _AccountDetailsScreenState();
 }
@@ -16,19 +27,12 @@ class AccountDetailsScreen extends StatefulWidget {
 class _AccountDetailsScreenState extends State<AccountDetailsScreen> {
   static const navy = Color(0xFF00296B);
   DriverProfile? _profile;
-  bool _loading = true, _saving = false, _editing = false;
-  final _name = TextEditingController(), _city = TextEditingController();
+  bool _loading = true;
+  bool _changingPhoto = false;
   @override
   void initState() {
     super.initState();
     _load();
-  }
-
-  @override
-  void dispose() {
-    _name.dispose();
-    _city.dispose();
-    super.dispose();
   }
 
   Future<void> _load() async {
@@ -42,45 +46,30 @@ class _AccountDetailsScreenState extends State<AccountDetailsScreen> {
     setState(() {
       _profile = result;
       _loading = false;
-      _reset();
     });
   }
 
-  void _reset() {
-    _name.text = _profile?.name ?? '';
-    _city.text = _profile?.city ?? '';
-  }
-
-  Future<void> _save() async {
-    if (_saving || _profile == null) return;
-    if (_name.text.trim().isEmpty ||
-        (_profile!.profileSchemaVersion != 2 && _city.text.trim().isEmpty)) {
-      _notice('أكمل البيانات المطلوبة قبل الحفظ.');
-      return;
-    }
-    setState(() => _saving = true);
-    final updated =
-        _profile!.copyWith(name: _name.text.trim(), city: _city.text.trim());
-    bool ok = false;
+  Future<void> _changePhoto() async {
+    setState(() => _changingPhoto = true);
     try {
-      ok = await (widget.saveProfile?.call(updated) ??
-          DriverService.updateDriverProfile(updated, accountBasicsOnly: true));
-    } catch (_) {/* Keep edit state. */}
-    if (!mounted) return;
-    setState(() {
-      _saving = false;
-      if (ok) _editing = false;
-    });
-    if (ok) {
-      await _load();
-      if (mounted) _notice('تم الحفظ وإعادة تحميل بيانات الحساب.');
-    } else {
-      _notice('تعذر حفظ التعديلات. حاول مرة أخرى.');
+      await widget.changePhoto!(_profile!);
+      if (mounted) await _load();
+    } finally {
+      if (mounted) setState(() => _changingPhoto = false);
     }
   }
 
-  void _notice(String message) => ScaffoldMessenger.of(context)
-      .showSnackBar(SnackBar(content: Text(message)));
+  Future<void> _openNameChange() async {
+    final profile = _profile!;
+    final submitted = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (_) => _NameChangeForm(profile: profile),
+    );
+    if (mounted && submitted == true) await _load();
+  }
+
   String _value(String? value) {
     final text = value?.trim() ?? '';
     return text.isEmpty ||
@@ -133,17 +122,6 @@ class _AccountDetailsScreenState extends State<AccountDetailsScreen> {
               ])),
         ]),
       );
-  Widget _editField(String label, TextEditingController controller) => Padding(
-        padding: const EdgeInsets.only(bottom: 14),
-        child: TextField(
-            controller: controller,
-            enabled: !_saving,
-            maxLength: label == 'الاسم الكامل' ? 100 : 80,
-            decoration: InputDecoration(
-                labelText: label,
-                border: const OutlineInputBorder(),
-                counterText: '')),
-      );
   @override
   Widget build(BuildContext context) => Directionality(
       textDirection: TextDirection.rtl,
@@ -152,20 +130,7 @@ class _AccountDetailsScreenState extends State<AccountDetailsScreen> {
         appBar: AppBar(
             title: const Text('الملف الشخصي'),
             backgroundColor: Colors.white,
-            foregroundColor: navy,
-            actions: [
-              if (_profile != null && !_loading)
-                TextButton(
-                    onPressed: _saving
-                        ? null
-                        : () {
-                            setState(() {
-                              _editing = !_editing;
-                              _reset();
-                            });
-                          },
-                    child: Text(_editing ? 'إلغاء' : 'تعديل'))
-            ]),
+            foregroundColor: navy),
         body: _loading
             ? const Center(child: CircularProgressIndicator())
             : _profile == null
@@ -176,11 +141,31 @@ class _AccountDetailsScreenState extends State<AccountDetailsScreen> {
                         onPressed: _load, child: const Text('إعادة المحاولة'))
                   ]))
                 : RefreshIndicator(
-                    onRefresh: _editing ? () async {} : _load,
+                    onRefresh: _load,
                     child:
                         ListView(padding: const EdgeInsets.all(20), children: [
                       _section('بيانات السائق', [
-                        _field('الاسم', _profile!.name, Icons.person_outline),
+                        Row(children: [
+                          if (widget.buildAvatar != null)
+                            widget.buildAvatar!(_profile!),
+                          const SizedBox(width: 12),
+                          Expanded(child: Text(_value(_profile!.name))),
+                        ]),
+                        if (widget.changePhoto != null)
+                          OutlinedButton.icon(
+                            onPressed: _changingPhoto ? null : _changePhoto,
+                            icon: const Icon(Icons.camera_alt_outlined),
+                            label: Text(_changingPhoto
+                                ? 'جارٍ رفع الصورة…'
+                                : 'تغيير الصورة الشخصية'),
+                          ),
+                        if (_profile!.photoReviewStatus == 'PENDING_REVIEW')
+                          const Text('الصورة الجديدة بانتظار المراجعة.'),
+                        if (_profile!.photoReviewStatus == 'REJECTED')
+                          const Text(
+                              'تحتاج الصورة إلى تصحيح. التقط صورة جديدة.'),
+                        if (!_profile!.hasApprovedProfilePhoto)
+                          const Text('يلزم اعتماد صورة شخصية لقبول الطلبات.'),
                         const SizedBox(height: 12),
                         const Text('تقييم الزبائن · كامل السجل',
                             style: TextStyle(
@@ -237,48 +222,48 @@ class _AccountDetailsScreenState extends State<AccountDetailsScreen> {
                                         const DriverPerformanceScreen()))),
                       ]),
                       _section('المعلومات الشخصية', [
-                        if (_editing) ...[
-                          _editField('الاسم الكامل', _name),
-                          if (_profile!.profileSchemaVersion != 2)
-                            _editField('المدينة', _city)
-                        ] else ...[
-                          _field('الاسم الكامل', _profile!.name,
-                              Icons.person_outline),
-                          if (_profile!.profileSchemaVersion != 2)
-                            _field('المدينة', _profile!.city,
-                                Icons.location_city_outlined)
-                        ],
+                        if (_profile!.profileSchemaVersion != 2)
+                          _field('المدينة', _profile!.city,
+                              Icons.location_city_outlined),
                         _field(
                             'رقم الهاتف', _profile!.phone, Icons.phone_outlined,
                             ltr: true),
                         _field('البريد الإلكتروني', _profile!.email,
                             Icons.email_outlined,
                             ltr: true),
-                        if (_editing) ...[
-                          const Text(
-                              'تعديل رقم الهاتف والبريد والصورة غير متاح من هذه الصفحة حاليًا.',
-                              style: TextStyle(
-                                  color: Color(0xFF667085), height: 1.6)),
-                          const SizedBox(height: 16),
-                          FilledButton(
-                              onPressed: _saving ? null : _save,
-                              style: FilledButton.styleFrom(
-                                  backgroundColor: navy,
-                                  foregroundColor: Colors.white),
-                              child: Text(
-                                  _saving ? 'جارٍ الحفظ…' : 'حفظ التعديلات')),
-                        ],
-                      ]),
-                      RegistrationAreaCard(profile: _profile!),
-                      RegistrationDocumentsCard(profile: _profile!),
-                      _section('الحساب', [
-                        _field('حالة الحساب', _status(_profile!.status),
-                            Icons.account_circle_outlined),
                         if (_profile!.createdAt != null)
                           _field(
                               'تاريخ الانضمام',
                               '${_profile!.createdAt!.day}/${_profile!.createdAt!.month}/${_profile!.createdAt!.year}',
                               Icons.calendar_month_outlined),
+                        if (_profile!.nameChangeStatus == 'PENDING_REVIEW')
+                          const Text('طلب تغيير الاسم قيد مراجعة الإدارة.')
+                        else if (_profile!.nameChangeStatus == 'REJECTED')
+                          const Text(
+                              'لم يُعتمد طلب تغيير الاسم. يمكنك إرسال طلب جديد.'),
+                        if (_profile!.canRequestNameChange &&
+                            _profile!.nameChangeStatus != 'PENDING_REVIEW')
+                          OutlinedButton(
+                            onPressed: _openNameChange,
+                            child: const Text('طلب تغيير الاسم'),
+                          ),
+                        const Text(
+                          'تغيير البيانات المعتمدة يتطلب مراجعة الإدارة. '
+                          'تواصل مع الدعم لمعرفة الإثبات المطلوب.',
+                        ),
+                      ]),
+                      RegistrationAreaCard(
+                        profile: _profile!,
+                        onContactSupport: () => Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) => const LiveChatScreen(),
+                          ),
+                        ),
+                      ),
+                      RegistrationDocumentsCard(profile: _profile!),
+                      _section('الحساب', [
+                        _field('حالة الحساب', _status(_profile!.status),
+                            Icons.account_circle_outlined),
                       ]),
                       _section('إدارة الحساب', [
                         ListTile(
@@ -294,4 +279,158 @@ class _AccountDetailsScreenState extends State<AccountDetailsScreen> {
                       ]),
                     ])),
       ));
+}
+
+class _NameChangeForm extends StatefulWidget {
+  const _NameChangeForm({required this.profile});
+  final DriverProfile profile;
+
+  @override
+  State<_NameChangeForm> createState() => _NameChangeFormState();
+}
+
+class _NameChangeFormState extends State<_NameChangeForm> {
+  final _name = TextEditingController();
+  PlatformFile? _evidence;
+  bool _busy = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _name.dispose();
+    super.dispose();
+  }
+
+  Future<void> _pickEvidence({required bool fromPhotos}) async {
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final PlatformFile file;
+      if (fromPhotos) {
+        final image = await ImagePicker().pickImage(
+          source: ImageSource.gallery,
+          imageQuality: 90,
+          maxWidth: 2400,
+        );
+        if (image == null) return;
+        final size = await image.length();
+        file = PlatformFile(
+            name: image.name,
+            size: size,
+            bytes: size <= 4 * 1024 * 1024 ? await image.readAsBytes() : null);
+      } else {
+        final result = await FilePicker.platform.pickFiles(
+          type: FileType.custom,
+          allowedExtensions: ['jpg', 'jpeg', 'png', 'pdf'],
+          withData: true,
+        );
+        if (result == null) return;
+        file = result.files.single;
+      }
+      if (!mounted) return;
+      setState(() {
+        if (file.bytes == null ||
+            file.size > 4 * 1024 * 1024 ||
+            !['jpg', 'jpeg', 'png', 'pdf']
+                .contains(file.extension?.toLowerCase())) {
+          _error = 'اختر صورة JPG أو PNG أو ملف PDF لا يتجاوز ٤ ميغابايت.';
+        } else {
+          _evidence = file;
+        }
+      });
+    } catch (_) {
+      if (mounted)
+        setState(() => _error = fromPhotos
+            ? 'تعذر فتح ألبوم الصور. أعد المحاولة.'
+            : 'تعذر فتح الملفات. أعد المحاولة.');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _submit() async {
+    final name = _name.text.trim();
+    final evidence = _evidence;
+    if (_busy) return;
+    if (name.isEmpty ||
+        name == widget.profile.name.trim() ||
+        evidence == null) {
+      setState(() => _error = 'أدخل الاسم الجديد وأرفق البطاقة الوطنية.');
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    final mime = switch (evidence.extension?.toLowerCase()) {
+      'png' => 'image/png',
+      'pdf' => 'application/pdf',
+      _ => 'image/jpeg',
+    };
+    final result = await DocumentUploadService().uploadDocumentFromData(
+      fileName: evidence.name,
+      contentType: mime,
+      base64Content: base64Encode(evidence.bytes!),
+      documentType: 'name_change_evidence',
+      phoneNumber: widget.profile.phone,
+      proposedName: name,
+    );
+    if (!mounted) return;
+    setState(() => _busy = false);
+    if (result['success'] == true) {
+      Navigator.pop(context, true);
+    } else {
+      setState(() => _error =
+          'تعذر تأكيد إرسال الطلب. راجع حالته في ملفك قبل إعادة المحاولة.');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Directionality(
+        textDirection: TextDirection.rtl,
+        child: SingleChildScrollView(
+          padding: EdgeInsets.fromLTRB(
+              24, 24, 24, 24 + MediaQuery.viewInsetsOf(context).bottom),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text('طلب تغيير الاسم',
+                  style: Theme.of(context).textTheme.titleLarge),
+              const SizedBox(height: 8),
+              const Text(
+                  'أرفق البطاقة الوطنية. يبقى الاسم الحالي ظاهرًا حتى تعتمد الإدارة الطلب.'),
+              const SizedBox(height: 16),
+              TextField(
+                  controller: _name,
+                  enabled: !_busy,
+                  maxLength: 100,
+                  decoration: const InputDecoration(
+                      labelText: 'الاسم كما يظهر في البطاقة الوطنية')),
+              OutlinedButton.icon(
+                onPressed: _busy ? null : () => _pickEvidence(fromPhotos: true),
+                icon: const Icon(Icons.photo_library_outlined),
+                label: const Text('اختيار من الصور'),
+              ),
+              OutlinedButton.icon(
+                onPressed:
+                    _busy ? null : () => _pickEvidence(fromPhotos: false),
+                icon: const Icon(Icons.attach_file),
+                label: const Text('اختيار ملف'),
+              ),
+              if (_evidence != null) const Text('تم إرفاق البطاقة الوطنية.'),
+              if (_error != null)
+                Text(_error!,
+                    style:
+                        TextStyle(color: Theme.of(context).colorScheme.error)),
+              FilledButton(
+                onPressed: _busy ? null : _submit,
+                child: Text(_busy ? 'يرجى الانتظار…' : 'إرسال للمراجعة'),
+              ),
+            ],
+          ),
+        ),
+      );
 }

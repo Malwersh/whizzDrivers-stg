@@ -110,6 +110,8 @@ class DriverService {
           'isVerified': data['isVerified'] == true,
           'preferred_language': 'ar',
           'profile_photo': data['profilePhoto'],
+          'hasApprovedProfilePhoto': data['hasApprovedProfilePhoto'],
+          'photoReviewStatus': data['photoReviewStatus'],
           // Create vehicle object from vehicleType for vehicle info screen
           'vehicle': vehicleType.isNotEmpty
               ? {

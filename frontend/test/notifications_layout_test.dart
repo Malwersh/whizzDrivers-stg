@@ -14,6 +14,56 @@ void main() {
     expect(notificationDayLabel({'createdAt': 'invalid'}, now: now),
         'إشعارات سابقة');
   });
+  test('notification types select their own destinations', () {
+    final expected = {
+      'wallet_topup_approved': DriverNotificationDestination.wallet,
+      'wallet_transfer_completed': DriverNotificationDestination.wallet,
+      'driver_review_changed': DriverNotificationDestination.profile,
+      'driver_name_change_reviewed': DriverNotificationDestination.profile,
+      'driver_return_task_updated': DriverNotificationDestination.trips,
+      'support_reply': DriverNotificationDestination.support,
+      'new_wave_offer': DriverNotificationDestination.offers,
+      'dispatch_offer_closed': DriverNotificationDestination.none,
+      'unrecognized_event': DriverNotificationDestination.none,
+    };
+    for (final entry in expected.entries) {
+      expect(DriverNotificationDestination.fromType(entry.key), entry.value);
+    }
+  });
+  testWidgets('only offers within their deadline can open the offers screen',
+      (tester) async {
+    final now = DateTime.now();
+    var taps = 0;
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: ListView(children: [
+          for (final (title, time, closed) in [
+            ('عرض سارٍ', now.add(const Duration(minutes: 5)), false),
+            ('عرض منتهٍ', now.subtract(const Duration(minutes: 1)), false),
+            ('عرض مغلق', now.add(const Duration(minutes: 5)), true),
+          ])
+            DriverNotificationCard(
+              item: {
+                'type': 'financial_wave_offer_available',
+                'title': title,
+                'expiresAt': time.toIso8601String(),
+                'closed': closed,
+              },
+              onOpen: (_) => taps++,
+            ),
+        ]),
+      ),
+    ));
+    expect(find.text('عرض العروض'), findsOneWidget);
+    expect(find.text('انتهت مهلة العرض'), findsOneWidget);
+    expect(find.text('أُغلق العرض'), findsOneWidget);
+    await tester.tap(find.text('عرض منتهٍ'));
+    await tester.tap(find.text('عرض مغلق'));
+    expect(taps, 0);
+    await tester.tap(find.text('عرض سارٍ'));
+    expect(taps, 1);
+  });
+
   testWidgets(
       'long Arabic notification remains readable and tappable on a narrow large-text screen',
       (t) async {
@@ -30,13 +80,19 @@ void main() {
                 textDirection: TextDirection.rtl,
                 child: Scaffold(
                     body: ListView(children: [
-                  WalletNotificationCard(item: {
-                    'type': 'wallet_cash_payout',
-                    'title': 'تم اعتماد طلب صرف رصيد المحفظة',
-                    'body':
-                        'راجع حالة طلب الصرف وتفاصيل التسليم النقدي من المحفظة. لا تؤكد الاستلام حتى تستلم المبلغ وتعدّه.',
-                    'createdAt': '2026-10-28T12:05:00Z'
-                  }, onTap: () => tapped = true)
+                  DriverNotificationCard(
+                      item: {
+                        'type': 'wallet_cash_payout',
+                        'title': 'تم اعتماد طلب صرف رصيد المحفظة',
+                        'body':
+                            'راجع حالة طلب الصرف وتفاصيل التسليم النقدي من المحفظة. لا تؤكد الاستلام حتى تستلم المبلغ وتعدّه.',
+                        'createdAt': '2026-10-28T12:05:00Z'
+                      },
+                      onOpen: (destination) {
+                        expect(
+                            destination, DriverNotificationDestination.wallet);
+                        tapped = true;
+                      })
                 ]))))));
     await t.pumpAndSettle();
     expect(t.takeException(), isNull);

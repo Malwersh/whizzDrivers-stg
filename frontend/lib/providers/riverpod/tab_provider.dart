@@ -31,3 +31,5 @@ class DriverTabs {
 }
 
 final selectedTabProvider = StateProvider<int>((ref) => DriverTabs.home);
+
+final driverPhotoSettingsRequestProvider = StateProvider<int>((ref) => 0);
