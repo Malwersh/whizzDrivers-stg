@@ -3,21 +3,23 @@ import '../../../design_system/app_colors.dart';
 import '../../../models/wallet_transaction.dart';
 
 /// Transaction Tile Widget
-/// 
-/// Displays a single wallet transaction with icon, title, amount, and date
+///
+/// Displays a single wallet transaction with its title, status, amount, and date
 class TransactionTile extends StatelessWidget {
   final WalletTransaction transaction;
+  final bool useBaghdadTime;
 
   const TransactionTile({
     super.key,
     required this.transaction,
+    this.useBaghdadTime = false,
   });
 
   @override
   Widget build(BuildContext context) {
     return Container(
       margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 5),
-      padding: const EdgeInsets.all(14),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(16),
@@ -35,23 +37,6 @@ class TransactionTile extends StatelessWidget {
       ),
       child: Row(
         children: [
-          // Icon (neutral, calm)
-          Container(
-            width: 42,
-            height: 42,
-            decoration: BoxDecoration(
-              color: AppColors.grey100,
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: Icon(
-              transaction.icon,
-              color: AppColors.secondary,
-              size: 20,
-            ),
-          ),
-          
-          const SizedBox(width: 12),
-          
           // Details
           Expanded(
             child: Column(
@@ -80,7 +65,11 @@ class TransactionTile extends StatelessWidget {
                 ],
                 const SizedBox(height: 4),
                 Text(
-                  _formatDate(transaction.createdAt),
+                  _formatDate(useBaghdadTime
+                      ? transaction.createdAt
+                          .toUtc()
+                          .add(const Duration(hours: 3))
+                      : transaction.createdAt),
                   style: const TextStyle(
                     fontSize: 12,
                     color: AppColors.textSecondary,
@@ -89,15 +78,16 @@ class TransactionTile extends StatelessWidget {
               ],
             ),
           ),
-          
+
           const SizedBox(width: 12),
-          
+
           // Amount (the only color accent)
           Column(
             crossAxisAlignment: CrossAxisAlignment.end,
             children: [
               Text(
                 '${transaction.amountSign}${transaction.getFormattedAmount(includeSign: false)}',
+                textDirection: TextDirection.ltr,
                 style: TextStyle(
                   fontSize: 16,
                   fontWeight: FontWeight.w700,
@@ -120,10 +110,12 @@ class TransactionTile extends StatelessWidget {
   }
 
   String _formatDate(DateTime date) {
-    final now = DateTime.now();
+    final now = useBaghdadTime
+        ? DateTime.now().toUtc().add(const Duration(hours: 3))
+        : DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
     final txnDate = DateTime(date.year, date.month, date.day);
-    
+
     if (txnDate == today) {
       return 'اليوم ${date.hour}:${date.minute.toString().padLeft(2, '0')}';
     } else if (txnDate == today.subtract(const Duration(days: 1))) {

@@ -1,3 +1,4 @@
+import '../../../providers/driver_auth_provider.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../models/wallet_balance.dart';
 import '../../../models/transaction_history.dart';
@@ -39,7 +40,11 @@ final transactionHistoryProvider = FutureProvider.autoDispose
 final walletRefreshProvider = StateProvider<int>((ref) => 0);
 
 final walletNotificationsProvider =
-    FutureProvider.autoDispose<List<Map<String, dynamic>>>((ref) async {
+    FutureProvider.autoDispose<DriverNotificationPage>((ref) async {
   ref.watch(walletRefreshProvider);
+  final driver = await ref.watch(currentDriverIdProvider.future);
+  if (driver == null) {
+    return (items: const <Map<String, dynamic>>[], nextCursor: null);
+  }
   return WalletApiService().getWalletNotifications();
 });

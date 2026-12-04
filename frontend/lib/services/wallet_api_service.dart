@@ -6,6 +6,11 @@ import '../models/transaction_history.dart';
 import '../services/driver_auth_helper.dart';
 import '../config/environment.dart';
 
+typedef DriverNotificationPage = ({
+  List<Map<String, dynamic>> items,
+  String? nextCursor,
+});
+
 /// Wallet API Service
 ///
 /// Handles all HTTP communication with the Wallet Service backend.
@@ -184,18 +189,26 @@ class WalletApiService {
     }
   }
 
-  Future<List<Map<String, dynamic>>> getWalletNotifications() async {
+  Future<DriverNotificationPage> getWalletNotifications(
+      {String? cursor}) async {
     final token = await DriverAuthHelper.getCurrentAccessToken();
     if (token == null) throw UnauthorizedException('يرجى تسجيل الدخول');
     final response = await http.get(
-        Uri.parse('$baseUrl/wallet/me/notifications'),
+        Uri.parse('$baseUrl/wallet/me/notifications').replace(
+            queryParameters: cursor == null ? null : {'cursor': cursor}),
         headers: {'Authorization': 'Bearer $token'});
     if (response.statusCode != 200) {
       throw WalletApiException(
           'تعذر تحميل الإشعارات', response.statusCode, response.body);
     }
     final data = _decodeJsonObject(response.body);
-    return List<Map<String, dynamic>>.from(data['notifications'] ?? []);
+    if (await DriverAuthHelper.getCurrentAccessToken() != token) {
+      throw UnauthorizedException('تغيّرت جلسة تسجيل الدخول');
+    }
+    return (
+      items: List<Map<String, dynamic>>.from(data['notifications'] ?? []),
+      nextCursor: data['nextCursor'] as String?,
+    );
   }
 
   /// Get list of topup requests for current driver (Phase 2)

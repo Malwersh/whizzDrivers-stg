@@ -1,518 +1,389 @@
+import 'dart:async';
+import 'package:amplify_flutter/amplify_flutter.dart';
+import 'package:image_picker/image_picker.dart';
+import '../../../widgets/support_attachment_image.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../services/authenticated_support_chat.dart';
 
-import '../../../design_system/app_colors.dart';
-import '../../../models/driver_profile.dart';
-import '../../../services/wizzcentral_support_chat_service.dart';
-import '../../../widgets/gradient_border_container.dart';
-
-class LiveChatScreen extends ConsumerStatefulWidget {
-  const LiveChatScreen({super.key});
-
+/// Support only: authenticated driver -> central support staff.
+class LiveChatScreen extends StatefulWidget {
+  final AuthenticatedSupportChat Function()? createChat;
+  const LiveChatScreen({super.key, this.createChat});
   @override
-  ConsumerState<LiveChatScreen> createState() => _LiveChatScreenState();
+  State<LiveChatScreen> createState() => _LiveChatScreenState();
 }
 
-class _LiveChatScreenState extends ConsumerState<LiveChatScreen> {
-  final WizzCentralSupportChatService _chatService =
-      WizzCentralSupportChatService();
-  final TextEditingController _messageController = TextEditingController();
-  final ScrollController _scrollController = ScrollController();
-  final List<ChatMessage> _messages = [];
-  
-  DriverProfile? _driverProfile;
-  bool _isLoading = true;
-  bool _isConnected = false;
-  bool _isSending = false;
-  String _connectionStatus = 'Initializing...';
-
+class _LiveChatScreenState extends State<LiveChatScreen>
+    with WidgetsBindingObserver {
+  late final AuthenticatedSupportChat _chat;
+  final _text = TextEditingController();
+  bool _restoredDraft = false;
+  StreamSubscription<dynamic>? _authEvents;
   @override
   void initState() {
     super.initState();
-    debugPrint('🎯 WIZZCENTRAL LIVE CHAT SCREEN: Initializing...');
-    _loadDriverProfile();
-    _initializeChat();
+    WidgetsBinding.instance.addObserver(this);
+    _chat = widget.createChat?.call() ?? AuthenticatedSupportChat();
+    _chat.addListener(_changed);
+    _text.addListener(_draftChanged);
+    _authEvents = Amplify.Hub.listen(HubChannel.Auth, (event) {
+      if (['SIGNED_OUT', 'SESSION_EXPIRED', 'USER_DELETED']
+          .contains(event.eventName)) {
+        _chat.invalidateIdentity();
+        _text.clear();
+        if (mounted) Navigator.of(context).pop();
+      }
+    });
+    _chat.connect();
+  }
+
+  void _draftChanged() => _chat.setDraft(_text.text);
+  Future<void> _image() async {
+    try {
+      final image = await ImagePicker().pickImage(
+          source: ImageSource.gallery,
+          maxWidth: 1920,
+          maxHeight: 1920,
+          imageQuality: 85);
+      if (image == null || !mounted) return;
+      if (await image.length() > 2 * 1024 * 1024)
+        throw StateError('IMAGE_TOO_LARGE');
+      final saved = await _chat.sendImage(await image.readAsBytes());
+      if (!saved && mounted)
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+            content: Text(
+                'لم يتأكد إرسال الصورة. استخدم JPEG أو PNG حتى ٢ ميغابايت، وأعد اختيار الصورة للمحاولة.')));
+    } catch (_) {
+      if (mounted)
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+            content:
+                Text('تعذر إرسال الصورة؛ تحقق من نوعها وحجمها والاتصال.')));
+    }
+  }
+
+  void _changed() {
+    if (!_restoredDraft && _chat.connected) {
+      _restoredDraft = true;
+      if (_text.text.isEmpty) _text.text = _chat.draft;
+    }
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed &&
+        !_chat.sending &&
+        _chat.status != 'closed') _chat.connect();
   }
 
   @override
   void dispose() {
-    _chatService.disconnect();
-    _messageController.dispose();
-    _scrollController.dispose();
+    WidgetsBinding.instance.removeObserver(this);
+    _chat.removeListener(_changed);
+    _chat.dispose();
+    _authEvents?.cancel();
+    _text.removeListener(_draftChanged);
+    _text.dispose();
     super.dispose();
   }
 
-  Future<void> _initializeChat() async {
-    // Listen to connection status
-    _chatService.connectionStatusStream.listen((status) {
-      if (mounted) {
-        setState(() {
-          _isConnected = status == 'connected';
-          _connectionStatus = _getStatusText(status);
-        });
-        debugPrint('🔌 Connection status changed: $status');
-      }
-    });
-
-    // Listen to incoming messages
-    _chatService.messageStream.listen((messageData) {
-      if (mounted && messageData['content'] != null) {
-        setState(() {
-          _messages.add(
-            ChatMessage(
-              id:
-                  messageData['id'] ??
-                  DateTime.now().millisecondsSinceEpoch.toString(),
-              content: messageData['content'],
-              isFromUser: messageData['isFromDriver'] ?? false,
-              timestamp:
-                  DateTime.tryParse(messageData['timestamp'] ?? '') ??
-                  DateTime.now(),
-            ),
-          );
-        });
-        _scrollToBottom();
-        debugPrint('📨 Received message: ${messageData['content']}');
-      }
-    });
-  }
-
-  String _getStatusText(String status) {
-    switch (status) {
-      case 'disconnected':
-        return 'غير متصل';
-      case 'connecting':
-        return 'جاري الاتصال...';
-      case 'connected':
-        return 'متصل';
-      case 'reconnecting':
-        return 'إعادة الاتصال...';
-      case 'http_bridge':
-        return 'متصل (HTTP)';
-      case 'error':
-        return 'خطأ في الاتصال';
-      case 'initializing':
-        return 'جاري التهيئة...';
-      default:
-        return status;
+  Future<void> _send() async {
+    final value = _text.text;
+    final saved = await _chat.send(value);
+    if (!mounted) return;
+    if (saved) {
+      if (_text.text == value) _text.clear();
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text(
+              'لم نتأكد من إرسال الرسالة. أعد المحاولة؛ لن تُحفظ مرتين.')));
     }
   }
 
-  Future<void> _loadDriverProfile() async {
-    try {
-      // Create default driver profile for testing (auth provider removed)
-      _driverProfile = DriverProfile(
-        id: 'test_driver_${DateTime.now().millisecondsSinceEpoch}',
-        name: 'Test Driver',
-        phone: '+964 770 123 4567',
-        email: 'testdriver@wizzapp.co',
-        city: 'Baghdad',
-        vehicleType: 'Car',
-        licenseNumber: 'TL12345',
-        nationalId: 'NID123456789',
-        rating: 4.5,
-        totalDeliveries: 25,
-        joinDate: DateTime.now().subtract(const Duration(days: 30)),
-        status: 'active',
-        isVerified: true,
-        preferredLanguage: 'ar',
-      );
-
-      // Initialize chat service with driver info
-      if (_driverProfile != null) {
-        final success = await _chatService.initializeSupportChat(
-          driverId: _driverProfile!.id,
-          driverName: _driverProfile!.name,
-          driverPhone: _driverProfile!.phone,
-        );
-
-        if (success) {
-          // Send initial welcome message
-          final welcomeMessage =
-              'مرحباً، أنا ${_driverProfile!.name} من مدينة ${_driverProfile!.city}. أحتاج للمساعدة.';
-          await _chatService.sendSupportMessage(welcomeMessage);
-        }
-      }
-
-      setState(() {
-        _isLoading = false;
-      });
-    } catch (e) {
-      debugPrint('❌ Error loading driver profile: $e');
-      // Create fallback profile even on error
-      _driverProfile = DriverProfile(
-        id: 'fallback_driver_${DateTime.now().millisecondsSinceEpoch}',
-        name: 'Driver',
-        phone: '+964 770 000 0000',
-        email: 'driver@wizzapp.co',
-        city: 'Baghdad',
-        vehicleType: 'Car',
-        licenseNumber: 'FL12345',
-        nationalId: 'NID000000000',
-        rating: 4.0,
-        totalDeliveries: 0,
-        joinDate: DateTime.now(),
-        status: 'active',
-        isVerified: false,
-        preferredLanguage: 'ar',
-      );
-
-      // Initialize chat service even with fallback
-      if (_driverProfile != null) {
-        await _chatService.initializeSupportChat(
-          driverId: _driverProfile!.id,
-          driverName: _driverProfile!.name,
-          driverPhone: _driverProfile!.phone,
-        );
-      }
-
-      setState(() {
-        _isLoading = false;
-      });
-    }
-  }
-
-  Future<void> _sendMessage() async {
-    final message = _messageController.text.trim();
-    if (message.isEmpty || _isSending) return;
-
-    setState(() {
-      _isSending = true;
-      _messages.add(
-        ChatMessage(
-          id: DateTime.now().millisecondsSinceEpoch.toString(),
-          content: message,
-          isFromUser: true,
-          timestamp: DateTime.now(),
-        ),
-      );
-    });
-
-    _messageController.clear();
-    _scrollToBottom();
-
-    try {
-      await _chatService.sendSupportMessage(message);
-      debugPrint('📤 Message sent successfully: $message');
-    } catch (e) {
-      debugPrint('❌ Failed to send message: $e');
-
-      // Show error to user
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('فشل في إرسال الرسالة: $e'),
-            backgroundColor: AppColors.error,
-            behavior: SnackBarBehavior.floating,
-          ),
-        );
-      }
-    } finally {
-      if (mounted) {
-        setState(() {
-          _isSending = false;
-        });
-      }
-    }
-  }
-
-  void _scrollToBottom() {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (_scrollController.hasClients) {
-        _scrollController.animateTo(
-          _scrollController.position.maxScrollExtent,
-          duration: const Duration(milliseconds: 300),
-          curve: Curves.easeOut,
-        );
-      }
-    });
-  }
+  String get _status => switch (_chat.status) {
+        'connecting' => 'جارٍ الاتصال بالدعم…',
+        'connected' => 'متصل بالدعم',
+        'closed' => 'أُغلقت المحادثة',
+        'disconnected' => 'انقطع الاتصال',
+        _ => 'تعذر الاتصال بالدعم',
+      };
+  static const _navy = Color(0xFF00296B);
+  static const _muted = Color(0xFF52647B);
+  static const _line = Color(0xFFDEE6F1);
+  static const _wash = Color(0xFFF4F6FA);
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: Colors.white,
-      appBar: AppBar(
-        backgroundColor: AppColors.primary,
-        foregroundColor: Colors.white,
-        elevation: 0,
-        centerTitle: false,
-      ),
-      body: _isLoading
-          ? const Center(
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  CircularProgressIndicator(color: AppColors.primary),
-                  SizedBox(height: 16),
-                  Text(
-                    'جاري تحميل الدردشة...',
-                    style: TextStyle(fontSize: 16, color: Colors.grey),
-                  ),
-                ],
+    final canSend = _chat.connected && !_chat.sending && !_chat.uploading;
+    return Directionality(
+      textDirection: TextDirection.rtl,
+      child: Scaffold(
+        backgroundColor: _wash,
+        appBar: AppBar(
+          backgroundColor: Colors.white,
+          foregroundColor: _navy,
+          surfaceTintColor: Colors.transparent,
+          title: const Text('محادثة الدعم',
+              style: TextStyle(fontWeight: FontWeight.w700)),
+          centerTitle: true,
+        ),
+        body: SafeArea(
+          top: false,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _connectionBar(),
+              if (_chat.historyError != null)
+                TextButton.icon(
+                  onPressed: () => _chat.loadHistory(),
+                  icon: const Icon(Icons.refresh_rounded),
+                  label: const Text('تعذر تحميل الرسائل · إعادة المحاولة'),
+                ),
+              if (_chat.nextCursor != null)
+                TextButton(
+                  onPressed: _chat.historyLoading
+                      ? null
+                      : () => _chat.loadHistory(older: true),
+                  child: const Text('عرض الرسائل الأقدم'),
+                ),
+              if (_chat.historyLoading) const LinearProgressIndicator(),
+              Expanded(
+                child: _chat.messages.isEmpty
+                    ? _emptyConversation()
+                    : ListView.builder(
+                        padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+                        itemCount: _chat.messages.length,
+                        itemBuilder: (_, index) =>
+                            _messageBubble(_chat.messages[index]),
+                      ),
               ),
-            )
-          : Column(
-              children: [
-                // Connection status banner
-                if (!_isConnected)
-                  Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.all(8),
-                    color: _connectionStatus.contains('خطأ')
-                        ? Colors.red.shade100
-                        : Colors.orange.shade100,
-                    child: Row(
-                      children: [
-                        Icon(
-                          _connectionStatus.contains('خطأ')
-                              ? Icons.error_outline
-                              : Icons.wifi_off,
-                          color: _connectionStatus.contains('خطأ')
-                              ? Colors.red
-                              : Colors.orange,
-                          size: 16,
-                        ),
-                        const SizedBox(width: 8),
-                        Text(
-                          _connectionStatus,
-                          style: TextStyle(
-                            color: _connectionStatus.contains('خطأ')
-                                ? Colors.red.shade700
-                                : Colors.orange.shade700,
-                            fontSize: 14,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-
-                // Messages area
-                Expanded(
-                  child: _messages.isEmpty
-                      ? Center(
-                          child: Column(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              Icon(
-                                Icons.chat_bubble_outline,
-                                size: 64,
-                                color: Colors.grey.shade300,
-                              ),
-                              const SizedBox(height: 16),
-                              Text(
-                                'ابدأ محادثة مع فريق الدعم',
-                                style: TextStyle(
-                                  fontSize: 18,
-                                  color: Colors.grey.shade600,
-                                  fontWeight: FontWeight.w500,
-                                ),
-                              ),
-                              const SizedBox(height: 8),
-                              Text(
-                                'نحن هنا لمساعدتك في أي استفسار',
-                                style: TextStyle(
-                                  fontSize: 14,
-                                  color: Colors.grey.shade500,
-                                ),
-                              ),
-                            ],
-                          ),
-                        )
-                      : ListView.builder(
-                          controller: _scrollController,
-                          padding: const EdgeInsets.all(16),
-                          itemCount: _messages.length,
-                          itemBuilder: (context, index) {
-                            final message = _messages[index];
-                            return _buildMessageBubble(message);
-                          },
-                        ),
-                ),
-
-                // Message input area
-                Container(
-                  padding: const EdgeInsets.all(16),
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.grey.shade200,
-                        blurRadius: 10,
-                        offset: const Offset(0, -2),
-                      ),
-                    ],
-                  ),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: TextField(
-                          controller: _messageController,
-                          decoration: InputDecoration(
-                            hintText: 'اكتب رسالتك هنا...',
-                            hintStyle: TextStyle(color: Colors.grey.shade500),
-                            border: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(25),
-                              borderSide: BorderSide(
-                                color: Colors.grey.shade300,
-                              ),
-                            ),
-                            enabledBorder: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(25),
-                              borderSide: BorderSide(
-                                color: Colors.grey.shade300,
-                              ),
-                            ),
-                            focusedBorder: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(25),
-                              borderSide: const BorderSide(
-                                color: AppColors.primary,
-                              ),
-                            ),
-                            contentPadding: const EdgeInsets.symmetric(
-                              horizontal: 20,
-                              vertical: 12,
-                            ),
-                          ),
-                          maxLines: null,
-                          textInputAction: TextInputAction.send,
-                          onSubmitted: (_) => _sendMessage(),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Container(
-                        decoration: const BoxDecoration(
-                          color: AppColors.primary,
-                          shape: BoxShape.circle,
-                        ),
-                        child: IconButton(
-                          onPressed: _isSending ? null : _sendMessage,
-                          icon: _isSending
-                              ? const SizedBox(
-                                  width: 20,
-                                  height: 20,
-                                  child: CircularProgressIndicator(
-                                    color: Colors.white,
-                                    strokeWidth: 2,
-                                  ),
-                                )
-                              : const Icon(Icons.send, color: Colors.white),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
+              _composer(canSend),
+            ],
+          ),
+        ),
+      ),
     );
   }
 
-  Widget _buildMessageBubble(ChatMessage message) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 16),
+  Widget _connectionBar() {
+    final connecting = _chat.status == 'connecting';
+    final closed = _chat.status == 'closed';
+    final statusColor = _chat.connected ? const Color(0xFF226744) : _muted;
+    return Container(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+      decoration: const BoxDecoration(
+        color: Colors.white,
+        border: Border(bottom: BorderSide(color: _line)),
+      ),
       child: Row(
-        mainAxisAlignment: message.isFromUser
-            ? MainAxisAlignment.end
-            : MainAxisAlignment.start,
         children: [
-          if (!message.isFromUser) ...[
-            GradientBorderContainer.circular(
-              borderWidth: 2,
-              child: CircleAvatar(
-                radius: 16,
-                backgroundColor: AppColors.primary.withValues(alpha: 0.1),
-                child: const Icon(
-                  Icons.support_agent,
-                  size: 16,
-                  color: AppColors.primary,
-                ),
-              ),
+          const DecoratedBox(
+            decoration: BoxDecoration(
+              color: Color(0xFFEAF0F8),
+              shape: BoxShape.circle,
             ),
-            const SizedBox(width: 8),
-          ],
-          Flexible(
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-              decoration: BoxDecoration(
-                color: message.isFromUser
-                    ? AppColors.primary
-                    : Colors.grey.shade100,
-                borderRadius: BorderRadius.circular(20).copyWith(
-                  bottomLeft: message.isFromUser
-                      ? const Radius.circular(20)
-                      : const Radius.circular(4),
-                  bottomRight: message.isFromUser
-                      ? const Radius.circular(4)
-                      : const Radius.circular(20),
-                ),
-              ),
+            child: Padding(
+              padding: EdgeInsets.all(11),
+              child: Icon(Icons.support_agent_rounded, color: _navy, size: 22),
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Semantics(
+              liveRegion: true,
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    message.content,
-                    style: TextStyle(
-                      color: message.isFromUser ? Colors.white : Colors.black87,
-                      fontSize: 16,
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    _formatTime(message.timestamp),
-                    style: TextStyle(
-                      color: message.isFromUser
-                          ? Colors.white70
-                          : Colors.grey.shade600,
-                      fontSize: 12,
-                    ),
-                  ),
+                  const Text('فريق دعم ويز',
+                      style:
+                          TextStyle(color: _navy, fontWeight: FontWeight.w700)),
+                  const SizedBox(height: 3),
+                  Text(_status,
+                      style: TextStyle(color: statusColor, fontSize: 12)),
                 ],
               ),
             ),
           ),
-          if (message.isFromUser) ...[
-            const SizedBox(width: 8),
-            CircleAvatar(
-              radius: 16,
-              backgroundColor: AppColors.primary.withValues(alpha: 0.1),
-              child: const Icon(
-                Icons.person,
-                size: 16,
-                color: AppColors.primary,
-              ),
+          if (connecting)
+            const Padding(
+              padding: EdgeInsets.symmetric(horizontal: 8),
+              child: _ChatSpinner(size: 18),
+            )
+          else if (!_chat.connected)
+            TextButton(
+              onPressed: () => _chat.connect(newConversation: closed),
+              child: Text(closed ? 'محادثة جديدة' : 'إعادة الاتصال'),
             ),
-          ],
         ],
       ),
     );
   }
 
-  String _formatTime(DateTime dateTime) {
-    final now = DateTime.now();
-    final difference = now.difference(dateTime);
-
-    if (difference.inDays > 0) {
-      return '${dateTime.day}/${dateTime.month}';
-    } else if (difference.inHours > 0) {
-      return '${difference.inHours}h ago';
-    } else if (difference.inMinutes > 0) {
-      return '${difference.inMinutes}m ago';
-    } else {
-      return 'Just now';
+  Widget _emptyConversation() {
+    if (_chat.historyLoading || _chat.historyError != null) {
+      return const SizedBox.shrink();
     }
+    final connected = _chat.connected;
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
+        child: Container(
+          width: 320,
+          padding: const EdgeInsets.all(20),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(22),
+            border: Border.all(color: _line),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.chat_bubble_outline_rounded,
+                  color: _navy, size: 28),
+              const SizedBox(height: 10),
+              Text(
+                connected ? 'كيف نساعدك؟' : 'محادثة فريق الدعم',
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                    color: _navy, fontWeight: FontWeight.w700, fontSize: 17),
+              ),
+              if (connected) ...[
+                const SizedBox(height: 6),
+                const Text('اكتب رسالتك أو أرفق صورة توضّح المشكلة.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: _muted, height: 1.5)),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
   }
+
+  Widget _messageBubble(Map<String, dynamic> message) {
+    final own = message['senderType'] == 'driver';
+    final foreground = own ? Colors.white : _navy;
+    final attachment = message['attachment'];
+    final attachmentId = attachment is Map ? attachment['attachmentId'] : null;
+    final text = message['text']?.toString() ?? '';
+    return Align(
+      alignment: own
+          ? AlignmentDirectional.centerStart
+          : AlignmentDirectional.centerEnd,
+      child: Container(
+        constraints:
+            BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * .8),
+        margin: const EdgeInsets.only(bottom: 10),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        decoration: BoxDecoration(
+          color: own ? _navy : Colors.white,
+          border: own ? null : Border.all(color: _line),
+          borderRadius: BorderRadiusDirectional.only(
+            topStart: const Radius.circular(18),
+            topEnd: const Radius.circular(18),
+            bottomStart: Radius.circular(own ? 5 : 18),
+            bottomEnd: Radius.circular(own ? 18 : 5),
+          ),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (!own)
+              const Padding(
+                padding: EdgeInsets.only(bottom: 4),
+                child: Text('فريق الدعم',
+                    style: TextStyle(
+                        fontSize: 12,
+                        color: _navy,
+                        fontWeight: FontWeight.w700)),
+              ),
+            if (text.isNotEmpty)
+              Text(text,
+                  style: TextStyle(
+                      color: own ? foreground : const Color(0xFF182230),
+                      height: 1.5)),
+            if (attachmentId is String)
+              SupportAttachmentImage(
+                foregroundColor: foreground,
+                key: ValueKey('${_chat.sessionId}/$attachmentId'),
+                load: () => _chat.loadAttachment(attachmentId),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _composer(bool canSend) => Container(
+        padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+        decoration: const BoxDecoration(
+          color: Colors.white,
+          border: Border(top: BorderSide(color: _line)),
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            IconButton(
+              color: _navy,
+              tooltip: 'إرفاق صورة',
+              onPressed: canSend ? _image : null,
+              icon: _chat.uploading
+                  ? const _ChatSpinner(size: 20)
+                  : const Icon(Icons.attach_file_rounded),
+            ),
+            Expanded(
+              child: TextField(
+                controller: _text,
+                enabled: !_chat.sending && !_chat.uploading,
+                maxLength: 2000,
+                minLines: 1,
+                maxLines: 4,
+                decoration: InputDecoration(
+                  hintText: 'اكتب رسالتك للدعم',
+                  hintStyle: const TextStyle(color: _muted),
+                  filled: true,
+                  fillColor: _wash,
+                  contentPadding:
+                      const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(22),
+                    borderSide: const BorderSide(color: _line),
+                  ),
+                  counterText: '',
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            ValueListenableBuilder<TextEditingValue>(
+              valueListenable: _text,
+              builder: (context, value, child) => IconButton.filled(
+                style: IconButton.styleFrom(
+                  backgroundColor: _navy,
+                  foregroundColor: Colors.white,
+                  disabledBackgroundColor: const Color(0xFFE5EBF3),
+                  disabledForegroundColor: _muted,
+                ),
+                onPressed:
+                    canSend && value.text.trim().isNotEmpty ? _send : null,
+                tooltip: 'إرسال للدعم',
+                icon: _chat.sending
+                    ? const _ChatSpinner(size: 20)
+                    : const Icon(Icons.send_rounded,
+                        textDirection: TextDirection.rtl, size: 20),
+              ),
+            ),
+          ],
+        ),
+      );
 }
 
-class ChatMessage {
-  final String id;
-  final String content;
-  final bool isFromUser;
-  final DateTime timestamp;
+class _ChatSpinner extends StatelessWidget {
+  const _ChatSpinner({required this.size});
+  final double size;
 
-  ChatMessage({
-    required this.id,
-    required this.content,
-    required this.isFromUser,
-    required this.timestamp,
-  });
+  @override
+  Widget build(BuildContext context) => SizedBox.square(
+        dimension: size,
+        child: const CircularProgressIndicator(strokeWidth: 2),
+      );
 }
