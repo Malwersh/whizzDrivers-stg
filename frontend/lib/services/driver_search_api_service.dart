@@ -1,11 +1,13 @@
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'driver_location_mode.dart';
-import 'dart:convert';
 import 'package:http/http.dart' as http;
 import 'package:geolocator/geolocator.dart';
 import '../config/environment.dart';
 import '../providers/driver_auth_provider.dart';
+import 'driver_location_mode.dart';
+import 'driver_offer_device.dart';
 
 class DriverSearchStartException implements Exception {
   final String message;
@@ -109,10 +111,12 @@ class DriverSearchApiService {
         };
       }
 
+      final offerDeviceId = await DriverOfferDevice.getId();
       // Prepare request body
       final body = {
         'lat': latitude,
         'lng': longitude,
+        if (offerDeviceId != null) 'offerDeviceId': offerDeviceId,
         if (deviceInfo != null) 'deviceInfo': deviceInfo,
       };
 
@@ -175,13 +179,15 @@ class DriverSearchApiService {
           await (tokenProvider ?? DriverAuthHelper.getCurrentAccessToken)()
               .timeout(const Duration(seconds: 8));
       if (token == null) return false;
+      final offerDeviceId = await DriverOfferDevice.getId();
       final response = await (client?.post ?? http.post)(
         Uri.parse('$_searchBaseUrl/driver/update-location'),
         headers: {
           'Content-Type': 'application/json',
           'Authorization': 'Bearer $token'
         },
-        body: jsonEncode({'lat': latitude, 'lng': longitude, ...?tracking}),
+        body: jsonEncode({'lat': latitude, 'lng': longitude, ...?tracking,
+          if (offerDeviceId != null) 'offerDeviceId': offerDeviceId}),
       ).timeout(const Duration(seconds: 10));
       final data = jsonDecode(response.body);
       if (response.statusCode == 403 && data is Map &&
@@ -218,6 +224,7 @@ class DriverSearchApiService {
         throw Exception('Authentication required');
       }
 
+      final offerDeviceId = await DriverOfferDevice.getId();
       print('📡 Sending stop-searching request');
 
       // Make API call
@@ -227,7 +234,7 @@ class DriverSearchApiService {
           'Content-Type': 'application/json',
           'Authorization': 'Bearer $authToken',
         },
-        body: jsonEncode({}),
+        body: jsonEncode({if (offerDeviceId != null) 'offerDeviceId': offerDeviceId}),
       ).timeout(const Duration(seconds: 20));
 
       print('📥 Response status: ${response.statusCode}');

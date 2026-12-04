@@ -4,6 +4,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:wizz_driver/services/driver_search_api_service.dart';
+import 'package:wizz_driver/services/driver_offer_device.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -77,6 +78,8 @@ void main() {
     SharedPreferences.setMockInitialValues(
         {'auth_token': 'expired', 'id_token': 'old-id'});
     var requested = 0;
+    final deviceId = await DriverOfferDevice.getId();
+    expect(deviceId, matches(r'^offer-[0-9a-f-]{36}$'));
     final result = await DriverSearchApiService.startSearching(
         latitude: 31.9,
         longitude: 44.4,
@@ -84,7 +87,8 @@ void main() {
         client: MockClient((request) async {
           requested++;
           expect(request.headers['Authorization'], 'Bearer fresh-session');
-          expect(jsonDecode(request.body), {'lat': 31.9, 'lng': 44.4});
+          expect(jsonDecode(request.body),
+              {'lat': 31.9, 'lng': 44.4, 'offerDeviceId': deviceId});
           return http.Response(jsonEncode({'success': true, 'data': {}}), 200);
         }));
     expect(result['success'], true);
