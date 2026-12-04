@@ -8,7 +8,7 @@ import 'dart:ui';
 
 import 'package:amplify_auth_cognito/amplify_auth_cognito.dart';
 import 'package:amplify_flutter/amplify_flutter.dart';
-import 'package:device_info_plus/device_info_plus.dart';
+import 'driver_offer_device.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
@@ -249,23 +249,6 @@ class PushNotificationsService {
     return 'android';
   }
 
-  static Future<String?> _deviceId() async {
-    try {
-      final info = DeviceInfoPlugin();
-      if (defaultTargetPlatform == TargetPlatform.android) {
-        final android = await info.androidInfo;
-        return android.id;
-      }
-      if (defaultTargetPlatform == TargetPlatform.iOS) {
-        final ios = await info.iosInfo;
-        return ios.identifierForVendor;
-      }
-    } catch (_) {
-      // ignore
-    }
-    return null;
-  }
-
   static Future<void> _unregisterSignedOutDevice() async {
     try {
       await OfferClosureInbox.clear();
@@ -316,7 +299,7 @@ class PushNotificationsService {
     final uri =
         Uri.parse('${Environment.pushDeviceRegistryBaseUrl}/push/tokens/register');
 
-    final deviceId = await _deviceId();
+    final deviceId = await DriverOfferDevice.getId();
 
     final payload = <String, dynamic>{
       'token': token,
