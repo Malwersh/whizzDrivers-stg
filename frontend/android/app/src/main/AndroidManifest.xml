@@ -17,7 +17,7 @@
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
     
     <application
-        android:label="Wizzer"
+        android:label="سائق وزز"
         android:name="${applicationName}"
         android:icon="@mipmap/wizz_launcher_icon">
         <activity
