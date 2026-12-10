@@ -1324,7 +1324,7 @@ async function getDriverProfile(username, fallbackDriverIds, accessToken, header
 
     const performance=process.env.DRIVER_PERFORMANCE_SNAPSHOT_READS_ENABLED==='true'?await require('./driver-performance-snapshot').readSnapshot({db:dynamodb,GetCommand,driverId:username,includeDetails:false}):null;
     const view=performance?{...profile,customerRating:performance.ratingAllTime?.average??null,customerRatingCount:performance.ratingAllTime?.count??0,performanceProjection:performance.projection}:profile;
-    const {pendingProfilePhotoUrl,approvedProfilePhotoUrl,personalDocumentReview,nameChangeRequest,...safeView}=view;
+    const {pendingProfilePhotoUrl,approvedProfilePhotoUrl,personalDocumentReview,pendingPersonalDocuments,nameChangeRequest,...safeView}=view;
     const review=personalDocumentReview?.profilePhoto;
     const photoReviewStatus=pendingProfilePhotoUrl
       ? review?.documentUrl===pendingProfilePhotoUrl ? review.status : 'PENDING_REVIEW'
@@ -1835,6 +1835,16 @@ async function uploadDriverDocument(username, fallbackDriverIds, accessToken, bo
           ExpressionAttributeNames:{...guard.ExpressionAttributeNames,'#photo':'pendingProfilePhotoUrl','#time':'updatedAt'},
           ExpressionAttributeValues:{...guard.ExpressionAttributeValues,':photo':documentUrl,':time':now}}}
       ]}));
+    } else if ((documentType === 'driving_license' || documentType === 'national_id') &&
+        (isDriverApproved(ownerProfile) || ownerProfile?.personalDocumentReview?.[urlField.slice(0, -3)])) {
+      const kind = urlField.slice(0, -3);
+      const guard = require('./driver-vehicles-308').fence(DRIVERS_TABLE, {driverId: username}, ownerProfile).ConditionCheck;
+      await dynamodb.send(new TransactWriteCommand({TransactItems: [
+        {Update:{...guard,UpdateExpression:'SET #pending=:pending,#time=:time',
+          ExpressionAttributeNames:{...guard.ExpressionAttributeNames,'#pending':'pendingPersonalDocuments','#time':'updatedAt'},
+          ExpressionAttributeValues:{...guard.ExpressionAttributeValues,
+            ':pending':{...ownerProfile.pendingPersonalDocuments,[kind]:{url:documentUrl,submittedAt:now}},':time':now}}}
+      ]}));
     } else if (urlField && !body.vehicleId) {
       await dynamodb.send(new UpdateCommand({
         TableName: DRIVERS_TABLE,
@@ -1882,7 +1892,10 @@ async function uploadDriverDocument(username, fallbackDriverIds, accessToken, bo
  */
 async function startSearching(driverId, body, headers) {
   try {
-    const { lat, lng, deviceInfo } = body;
+    const { lat, lng, deviceInfo, offerDeviceId = null } = body;
+    if (offerDeviceId !== null && (typeof offerDeviceId !== 'string' || !/^offer-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(offerDeviceId))) {
+      return {statusCode:400,headers,body:JSON.stringify({success:false,code:'INVALID_REQUEST'})};
+    }
 
     if (!lat || !lng) {
       return {
@@ -2175,6 +2188,7 @@ async function startSearching(driverId, body, headers) {
               metricsSnapshot_totalOffersWindow = :metricsSnapshot_totalOffersWindow,
               metricsSnapshot_totalTrips = :metricsSnapshot_totalTrips,
               currentWaveOfferId = :null,
+              searchPushDeviceId = :searchPushDeviceId,
               searchStartedAt = :now,
               lastOnlineAt = :now,
               lastUpdated = :now
@@ -2185,6 +2199,7 @@ async function startSearching(driverId, body, headers) {
         ExpressionAttributeValues: {
           ':status': 'busy', // السائق مشغول بطلب نشط
           ':isActive': true,
+          ':searchPushDeviceId': offerDeviceId,
           ':isSearching': true, // يمكن للسائق البحث عن طلبات جديدة أثناء تنفيذ طلب
           ':connectionStatus': 'connected',
           ':connectionId': finalConnectionId,
@@ -2223,6 +2238,7 @@ async function startSearching(driverId, body, headers) {
           // حالة السائق
           status: 'available',
           isActive: true,
+          searchPushDeviceId: offerDeviceId,
           isSearching: true,              // ⭐ المفتاح!
 
           // الاتصال
@@ -2344,6 +2360,8 @@ async function stopSearching(driverId, body, headers) {
     }
 
     const currentState = liveStateResult.Item;
+    if(currentState.isSearching===true&&currentState.searchPushDeviceId&&currentState.searchPushDeviceId!==body.offerDeviceId)
+      return {statusCode:409,headers,body:JSON.stringify({success:false,code:'SEARCH_DEVICE_CHANGED',message:'البحث نشط على جهاز آخر.'})};
 
     // ============================================
     // الخطوة 2: التحقق من وجود طلب نشط
@@ -2363,7 +2381,7 @@ async function stopSearching(driverId, body, headers) {
 
     const guardedStopWrite = command => {
       const guard=require('./driver-vehicles-308').fence(DRIVER_LIVE_STATE_TABLE,{driverId},currentState,
-        ['driverId','status','isActive','isSearching','currentOrderId','activeOrdersCount','currentWaveOfferId']).ConditionCheck;
+        ['driverId','status','isActive','isSearching','currentOrderId','activeOrdersCount','currentWaveOfferId','searchPushDeviceId']).ConditionCheck;
       return dynamodb.send(new UpdateCommand({...command.input,ConditionExpression:guard.ConditionExpression,
         ExpressionAttributeNames:{...command.input.ExpressionAttributeNames,...guard.ExpressionAttributeNames},
         ExpressionAttributeValues:{...command.input.ExpressionAttributeValues,...guard.ExpressionAttributeValues}}));
@@ -2399,6 +2417,7 @@ async function stopSearching(driverId, body, headers) {
             searchStoppedAt = :now,
             lastUpdated = :now,
             currentWaveOfferId = :null,
+            searchPushDeviceId = :null,
             stopReason = :reason
       `,
       ExpressionAttributeNames: {
@@ -2473,9 +2492,11 @@ async function updateLocation(driverId, body, headers) {
   ]);
   const live=liveResult.Item,driver=profileResult.Item;
   if(!live||!driver)return {statusCode:404,headers,body:JSON.stringify({success:false,message:'لم تُعثر على حالة السائق'})};
+  if(!live.currentOrderId&&live.status!=='busy'&&live.isSearching===true&&live.searchPushDeviceId&&live.searchPushDeviceId!==body.offerDeviceId)
+    return {statusCode:409,headers,body:JSON.stringify({success:false,code:'SEARCH_DEVICE_CHANGED',message:'البحث نشط على جهاز آخر.'})};
   const busy=live.currentOrderId!=null||(live.activeOrdersCount??0)!==0||live.status==='busy';
   const now=new Date().toISOString(),vehicles=require('./driver-vehicles-308');
-  const guard=vehicles.fence(DRIVER_LIVE_STATE_TABLE,{driverId},live,['driverId','status','isActive','isSearching','currentOrderId','activeOrdersCount']).ConditionCheck;
+  const guard=vehicles.fence(DRIVER_LIVE_STATE_TABLE,{driverId},live,['driverId','status','isActive','isSearching','currentOrderId','activeOrdersCount','searchPushDeviceId']).ConditionCheck;
   const names={...guard.ExpressionAttributeNames,'#lat':'lat','#lng':'lng','#observed':'locationUpdatedAt','#updated':'lastUpdated'},values={...guard.ExpressionAttributeValues,':lat':lat,':lng':lng,':now':now};
   const sets=['#lat=:lat','#lng=:lng','#observed=:now','#updated=:now'];
   let region=null,scope=null,stopped=false;
