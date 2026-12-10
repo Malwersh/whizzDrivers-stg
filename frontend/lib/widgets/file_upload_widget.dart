@@ -169,81 +169,76 @@ class _FileUploadWidgetState extends State<FileUploadWidget> {
   }
 
   void _showFilePickerDialog() {
-    showModalBottomSheet(
-      context: context,
-      builder: (BuildContext context) {
-        return Container(
-          padding: const EdgeInsets.all(20),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Text(
-                'اختر طريقة رفع الملف',
-                style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-              ),
-              const SizedBox(height: 20),
+    final extensions = widget.allowedExtensions;
+    final acceptsImages =
+        extensions.any(const ['jpg', 'jpeg', 'png', 'heic'].contains);
+    final acceptsPdf = extensions.contains('pdf');
 
-              // First row - Camera and Gallery
-              Row(
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.white,
+      showDragHandle: true,
+      useSafeArea: true,
+      isScrollControlled: true,
+      builder: (sheetContext) {
+        Widget option(IconData icon, String label, VoidCallback pick) =>
+            ListTile(
+              shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12)),
+              tileColor: const Color(0xFFF1F5FB),
+              iconColor: AppColors.secondary,
+              textColor: AppColors.secondary,
+              leading: Icon(icon),
+              trailing: const Icon(Icons.chevron_right),
+              title: Text(label,
+                  style: const TextStyle(fontWeight: FontWeight.w600)),
+              onTap: () {
+                Navigator.pop(sheetContext);
+                pick();
+              },
+            );
+
+        return Directionality(
+          textDirection: TextDirection.rtl,
+          child: SafeArea(
+            top: false,
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Expanded(
-                    child: ElevatedButton.icon(
-                      onPressed: () {
-                        Navigator.pop(context);
-                        _pickImage(source: ImageSource.camera);
-                      },
-                      icon: const Icon(Icons.camera_alt),
-                      label: const Text('الكاميرا'),
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: AppColors.primary,
-                        foregroundColor: Colors.white,
-                        padding: const EdgeInsets.symmetric(vertical: 12),
-                      ),
-                    ),
+                  const Text('اختر مصدر المرفق',
+                      style: TextStyle(
+                          color: AppColors.secondary,
+                          fontSize: 20,
+                          fontWeight: FontWeight.w700)),
+                  const SizedBox(height: 16),
+                  if (acceptsImages) ...[
+                    option(Icons.camera_alt_outlined, 'التقاط صورة بالكاميرا',
+                        () => _pickImage(source: ImageSource.camera)),
+                    const SizedBox(height: 8),
+                    option(Icons.photo_library_outlined, 'اختيار من معرض الصور',
+                        () => _pickImage(source: ImageSource.gallery)),
+                    const SizedBox(height: 8),
+                  ],
+                  option(
+                    Icons.folder_open_outlined,
+                    acceptsPdf && !acceptsImages
+                        ? 'اختيار ملف PDF'
+                        : 'اختيار من الملفات',
+                    _pickDocument,
                   ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: ElevatedButton.icon(
-                      onPressed: () {
-                        Navigator.pop(context);
-                        _pickImage(source: ImageSource.gallery);
-                      },
-                      icon: const Icon(Icons.photo_library),
-                      label: const Text('معرض الصور'),
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: AppColors.primary,
-                        foregroundColor: Colors.white,
-                        padding: const EdgeInsets.symmetric(vertical: 12),
-                      ),
-                    ),
+                  const SizedBox(height: 8),
+                  TextButton(
+                    style: TextButton.styleFrom(
+                        foregroundColor: AppColors.secondary),
+                    onPressed: () => Navigator.pop(sheetContext),
+                    child: const Text('إلغاء'),
                   ),
                 ],
               ),
-              const SizedBox(height: 12),
-
-              // Second row - Document picker
-              SizedBox(
-                width: double.infinity,
-                child: ElevatedButton.icon(
-                  onPressed: () {
-                    Navigator.pop(context);
-                    _pickDocument();
-                  },
-                  icon: const Icon(Icons.description),
-                  label: const Text('اختيار ملف PDF'),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: AppColors.secondary,
-                    foregroundColor: Colors.white,
-                    padding: const EdgeInsets.symmetric(vertical: 12),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 12),
-              TextButton(
-                onPressed: () => Navigator.pop(context),
-                child: const Text('إلغاء'),
-              ),
-            ],
+            ),
           ),
         );
       },
@@ -258,12 +253,14 @@ class _FileUploadWidgetState extends State<FileUploadWidget> {
         // Label
         Row(
           children: [
-            Text(
-              widget.label,
-              style: const TextStyle(
-                fontSize: 16,
-                fontWeight: FontWeight.w600,
-                color: AppColors.textPrimary,
+            Flexible(
+              child: Text(
+                widget.label,
+                style: const TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w600,
+                  color: AppColors.textPrimary,
+                ),
               ),
             ),
             if (widget.isRequired)
@@ -332,10 +329,12 @@ class _FileUploadWidgetState extends State<FileUploadWidget> {
                     child: CircularProgressIndicator(strokeWidth: 2))
               else
                 const Icon(Icons.add_a_photo_outlined,
-                    color: AppColors.primary),
+                    color: AppColors.secondary),
               const SizedBox(width: 12),
-              const Expanded(child: Text('التقاط أو اختيار صورة')),
-              const Icon(Icons.chevron_left),
+              const Expanded(
+                  child: Text('إرفاق صورة أو ملف',
+                      style: TextStyle(color: AppColors.secondary))),
+              const Icon(Icons.chevron_right),
             ])),
       );
     }

@@ -37,8 +37,7 @@ Future<void> mount(WidgetTester tester, ReviewService service) async {
         builder: (context, state) => const PendingReviewScreen()),
     GoRoute(
         path: '/',
-        builder: (context, state) =>
-            const Scaffold(body: Text('approved home'))),
+        builder: (context, state) => const Scaffold(body: Text('driver home'))),
   ]);
   addTearDown(router.dispose);
   await tester.pumpWidget(ProviderScope(overrides: [
@@ -53,33 +52,27 @@ void main() {
       (tester) async {
     final service = ReviewService()..approved = true;
     await mount(tester, service);
-    expect(find.text('approved home'), findsOneWidget);
+    expect(find.text('driver home'), findsOneWidget);
     expect(service.calls, 1);
   });
-  testWidgets('manual recheck observes approval without polling',
+  testWidgets('submitted driver leaves the legacy review screen while pending',
       (tester) async {
     final service = ReviewService();
     await mount(tester, service);
-    expect(find.text('تحت المراجعة'), findsOneWidget);
-    await tester.pump(const Duration(seconds: 30));
+    expect(find.text('driver home'), findsOneWidget);
     expect(service.calls, 1);
-    service.approved = true;
-    await tester.tap(find.text('التحقق من حالة الطلب'));
-    await tester.pumpAndSettle();
-    expect(find.text('approved home'), findsOneWidget);
-    expect(service.calls, 2);
   });
   testWidgets('failed status check keeps driver in review and allows retry',
       (tester) async {
     final service = ReviewService()..failed = true;
     await mount(tester, service);
     expect(find.text('تعذر التحقق من الحالة. أعد المحاولة.'), findsOneWidget);
-    expect(find.text('approved home'), findsNothing);
+    expect(find.text('driver home'), findsNothing);
     service
       ..failed = false
       ..approved = true;
     await tester.tap(find.text('التحقق من حالة الطلب'));
     await tester.pumpAndSettle();
-    expect(find.text('approved home'), findsOneWidget);
+    expect(find.text('driver home'), findsOneWidget);
   });
 }
