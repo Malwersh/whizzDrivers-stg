@@ -53,12 +53,14 @@ void main() {
     expect(result.canAccessMainApp, isFalse);
     expect(result.error, isNull);
   });
-  test('submitted profile stays in review on restart', () async {
+  test('submitted profile opens the app while the account is under review',
+      () async {
     final result = await service(
       200,
       '{"data":{"status":"PENDING_REVIEW","isVerified":false}}',
     ).checkProfileCompleteness();
-    expect(result.redirectPath, '/pending-review');
+    expect(result.redirectPath, isNull);
+    expect(result.canAccessMainApp, isTrue);
   });
   test('malformed successful response does not request registration', () async {
     expect((await service(200, '{}').checkProfileCompleteness()).redirectPath,

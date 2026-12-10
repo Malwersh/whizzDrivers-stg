@@ -1,3 +1,5 @@
+import '../../../services/driver_selfie_capture.dart';
+import '../../../config/environment.dart';
 import '../../../services/driver_search_api_service.dart';
 import 'package:flutter/material.dart';
 import 'package:uuid/uuid.dart';
@@ -11,7 +13,12 @@ const _gold = Color(0xFFFDC500);
 
 class VehicleInfoScreen extends StatefulWidget {
   const VehicleInfoScreen(
-      {super.key, this.loadVehicles, this.perform, this.stopSearching});
+      {super.key,
+      this.loadVehicles,
+      this.perform,
+      this.stopSearching,
+      this.onBack});
+  final VoidCallback? onBack;
   final Future<Map<String, dynamic>> Function()? loadVehicles;
   final Future<Map<String, dynamic>> Function(Map<String, dynamic>)? perform;
   final Future<Map<String, dynamic>> Function()? stopSearching;
@@ -179,10 +186,35 @@ class _VehicleInfoScreenState extends State<VehicleInfoScreen> {
     }
   }
 
+  Future<void> _captureProfilePhoto() async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      final photo = await captureDriverSelfie();
+      if (!mounted || photo == null) return;
+      final result = await DocumentUploadService().uploadDocumentFromData(
+        fileName: photo['name']!,
+        contentType: photo['type']!,
+        base64Content: photo['content']!,
+        documentType: 'profile_selfie',
+        phoneNumber: '',
+      );
+      if (result['success'] != true) throw StateError('upload');
+      if (!mounted) return;
+      await _load();
+      if (mounted) _notice('أُرسلت الصورة الشخصية للمراجعة.');
+    } catch (_) {
+      if (mounted) _notice('تعذّر التقاط الصورة أو رفعها. حاول مجددًا.');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   Widget _vehicle(Map<String, dynamic> v) {
     final active = v['id'] == _data!['activeId'],
         removed = v['effectiveStatus'] == 'REMOVED';
     final review = v['review'] as Map<String, dynamic>?;
+    final renewal = v['pendingRenewal'];
     return RegistrationCard(
         title:
             '${registrationVehicleName(v['type'] ?? '')} · ${v['plateNumber']?.isNotEmpty == true ? v['plateNumber'] : 'اللوحة غير مسجلة'}',
@@ -210,6 +242,10 @@ class _VehicleInfoScreenState extends State<VehicleInfoScreen> {
             Text(
                 'صالحة حتى ${DateTime.parse(review!['expiresAt']).toUtc().add(const Duration(hours: 3)).subtract(const Duration(days: 1)).toIso8601String().substring(0, 10)}',
                 style: const TextStyle(color: Color(0xFF667085))),
+          if (renewal is Map)
+            Text(renewal['status'] == 'REJECTED'
+                ? 'السنوية البديلة تحتاج إلى تصحيح. ${renewal['reason'] ?? ''}'
+                : 'السنوية البديلة قيد المراجعة'),
           if (!removed)
             Wrap(spacing: 8, runSpacing: 4, children: [
               if (!active && v['effectiveStatus'] == 'APPROVED')
@@ -231,112 +267,330 @@ class _VehicleInfoScreenState extends State<VehicleInfoScreen> {
         ]);
   }
 
+  bool _needsDocumentUpdate(Object? status, Object? replacement,
+      {bool hasDeadline = false}) {
+    final replacementStatus = replacement is Map ? replacement['status'] : null;
+    if (replacementStatus == 'PENDING_REVIEW') return false;
+    return replacementStatus == 'REJECTED' ||
+        hasDeadline ||
+        const ['REJECTED', 'EXPIRED', 'MISSING'].contains(status);
+  }
+
+  Widget _requiredDocument({
+    required String name,
+    required String status,
+    required String action,
+    required VoidCallback onPressed,
+    String? reason,
+    String? deadline,
+  }) {
+    const amberInk = Color(0xFF78420A);
+    final reviewReason = reason?.trim();
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFFFAEC),
+        border: Border.all(color: const Color(0xFFEAD7A5)),
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              const DecoratedBox(
+                decoration: BoxDecoration(
+                  color: Color(0xFFFFEDBA),
+                  borderRadius: BorderRadius.all(Radius.circular(10)),
+                ),
+                child: Padding(
+                  padding: EdgeInsets.all(9),
+                  child: Icon(Icons.warning_amber_rounded,
+                      color: amberInk, size: 22),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(name,
+                        style: const TextStyle(
+                            color: _navy,
+                            fontSize: 17,
+                            fontWeight: FontWeight.w700)),
+                    Text(status,
+                        style: const TextStyle(
+                            color: amberInk, fontWeight: FontWeight.w600)),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          if (reviewReason != null && reviewReason.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Text('سبب المراجعة: $reviewReason',
+                style: const TextStyle(color: Color(0xFF39455A), height: 1.5)),
+          ],
+          if (deadline != null) ...[
+            const SizedBox(height: 6),
+            Text('آخر يوم لرفع البديل $deadline',
+                style: const TextStyle(
+                    color: amberInk, fontWeight: FontWeight.w600)),
+          ],
+          const SizedBox(height: 14),
+          FilledButton.icon(
+            style: FilledButton.styleFrom(
+              backgroundColor: _navy,
+              foregroundColor: Colors.white,
+              minimumSize: const Size(0, 48),
+              shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12)),
+            ),
+            onPressed: _busy ? null : onPressed,
+            icon: const Icon(Icons.upload_outlined, size: 20),
+            label: Text(action),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _requiredRegistration(Map<String, dynamic> vehicle) {
+    final replacement = vehicle['pendingRenewal'] as Map?;
+    final review = vehicle['review'] as Map?;
+    final rejectedReplacement = replacement?['status'] == 'REJECTED';
+    return _requiredDocument(
+      name: 'سنوية المركبة · ${vehicle['plateNumber'] ?? 'اللوحة غير مسجلة'}',
+      status: rejectedReplacement
+          ? 'النسخة البديلة تحتاج إلى تصحيح'
+          : _status(vehicle['effectiveStatus']),
+      reason:
+          (rejectedReplacement ? replacement : review)?['reason']?.toString(),
+      action: 'رفع سنوية المركبة',
+      onPressed: () => _edit(vehicle),
+    );
+  }
+
+  Widget _personalDocument(Map<String, dynamic> doc, {bool highlight = false}) {
+    final review = doc['review'];
+    final reason = review is Map ? review['reason']?.toString().trim() : null;
+    String? lastValidDay(Object? value) =>
+        DateTime.tryParse(value?.toString() ?? '')
+            ?.toUtc()
+            .add(const Duration(hours: 3))
+            .subtract(const Duration(microseconds: 1))
+            .toIso8601String()
+            .substring(0, 10);
+    final lastDay = review is Map ? lastValidDay(review['expiresAt']) : null;
+    final deadline =
+        review is Map ? lastValidDay(review['renewalDeadline']) : null;
+    final replacement = doc['replacement'];
+    final name = doc['kind'] == 'nationalId'
+        ? 'البطاقة الوطنية'
+        : 'إجازة السوق / رخصة القيادة';
+    if (highlight) {
+      final rejectedReplacement =
+          replacement is Map && replacement['status'] == 'REJECTED';
+      return _requiredDocument(
+        name: name,
+        status: rejectedReplacement
+            ? 'النسخة البديلة تحتاج إلى تصحيح'
+            : doc['status'] == 'APPROVED'
+                ? 'طلبت الإدارة تحديث الوثيقة'
+                : doc['uploaded'] != true
+                    ? 'لم تُرفع الوثيقة'
+                    : _status(doc['status']),
+        reason:
+            rejectedReplacement ? replacement['reason']?.toString() : reason,
+        deadline: deadline,
+        action: doc['kind'] == 'nationalId'
+            ? 'رفع البطاقة الوطنية'
+            : 'رفع إجازة السوق',
+        onPressed: () => _renewDocument(doc),
+      );
+    }
+    return ListTile(
+      contentPadding: EdgeInsets.zero,
+      title: Text(name),
+      subtitle: Text([
+        doc['uploaded'] == true ? _status(doc['status']) : 'لم تُرفع الوثيقة',
+        if (lastDay != null) 'آخر يوم للصلاحية $lastDay',
+        if (deadline != null) 'آخر يوم لرفع البديل $deadline',
+        if (deadline != null && reason?.isNotEmpty == true) reason!,
+        if (replacement is Map && replacement['status'] == 'PENDING_REVIEW')
+          'الوثيقة البديلة قيد المراجعة',
+        if (replacement is Map && replacement['status'] == 'REJECTED')
+          'الوثيقة البديلة تحتاج إلى تصحيح. ${replacement['reason'] ?? ''}',
+        if (deadline == null &&
+            ['REJECTED', 'MISSING'].contains(doc['status']) &&
+            reason?.isNotEmpty == true)
+          reason!,
+      ].join('\n')),
+      trailing: TextButton(
+        onPressed: _busy ? null : () => _renewDocument(doc),
+        child: const Text('تحديث'),
+      ),
+    );
+  }
+
   @override
-  Widget build(BuildContext context) => Directionality(
-      textDirection: TextDirection.rtl,
-      child: Scaffold(
-        backgroundColor: const Color(0xFFF4F6FA),
-        appBar: AppBar(
-            backgroundColor: Colors.white,
-            surfaceTintColor: Colors.transparent,
-            scrolledUnderElevation: 0,
-            title: const Text('مركباتي'),
-            foregroundColor: _navy),
-        body: _loading
-            ? const Center(child: CircularProgressIndicator())
-            : _error != null
-                ? Center(
-                    child: Column(mainAxisSize: MainAxisSize.min, children: [
-                    Text(_error!),
-                    TextButton(
-                        style: TextButton.styleFrom(foregroundColor: _navy),
-                        onPressed: _load,
-                        child: const Text('إعادة المحاولة')),
-                  ]))
-                : RefreshIndicator(
-                    onRefresh: _load,
-                    child: ListView(
-                        padding: const EdgeInsets.all(20),
-                        physics: const AlwaysScrollableScrollPhysics(),
-                        children: [
-                          if (_busy)
-                            const LinearProgressIndicator(color: _navy),
-                          RegistrationCard(
-                              title: 'المركبة المستخدمة للعمل',
-                              children: [
-                                Text(
-                                    _data!['eligibility']?['eligible'] == true
-                                        ? 'مركبتك ووثائقك معتمدة للعمل.'
-                                        : DriverVehicleService.message(
-                                            _data!['eligibility']?['code'] ??
-                                                ''),
-                                    style: const TextStyle(
-                                        color: _navy, height: 1.7)),
-                                const SizedBox(height: 10),
-                                const Text(
-                                    'يمكنك إضافة أكثر من مركبة واختيار مركبة معتمدة واحدة للعمل. أوقف استقبال الطلبات وأكمل طلبك الجاري قبل التبديل.',
+  Widget build(BuildContext context) {
+    final allDocuments =
+        (_data?['documents'] as List? ?? []).cast<Map<String, dynamic>>();
+    final photos = allDocuments.where((doc) => doc['kind'] == 'profilePhoto');
+    final photo = photos.isEmpty ? null : photos.first;
+    final photoNeedsAction = photo != null &&
+        _needsDocumentUpdate(photo['status'], photo['replacement']);
+    final documents = allDocuments.where(
+        (doc) => const ['drivingLicense', 'nationalId'].contains(doc['kind']));
+    final requiredDocuments = documents.where((doc) {
+      final review = doc['review'];
+      return _needsDocumentUpdate(doc['status'], doc['replacement'],
+          hasDeadline: review is Map && review['renewalDeadline'] != null);
+    }).toList();
+    final requiredRegistrations = (_data?['vehicles'] as List? ?? [])
+        .cast<Map<String, dynamic>>()
+        .where((vehicle) =>
+            vehicle['effectiveStatus'] != 'REMOVED' &&
+            vehicle['removedAt'] == null &&
+            _needsDocumentUpdate(
+                vehicle['effectiveStatus'], vehicle['pendingRenewal']))
+        .toList();
+    return Directionality(
+        textDirection: TextDirection.rtl,
+        child: Scaffold(
+          backgroundColor: const Color(0xFFF4F6FA),
+          appBar: AppBar(
+              backgroundColor: Colors.white,
+              surfaceTintColor: Colors.transparent,
+              scrolledUnderElevation: 0,
+              title: const Text('مركباتي'),
+              leading: widget.onBack == null
+                  ? null
+                  : BackButton(onPressed: widget.onBack),
+              foregroundColor: _navy),
+          body: _loading
+              ? const Center(child: CircularProgressIndicator())
+              : _error != null
+                  ? Center(
+                      child: Column(mainAxisSize: MainAxisSize.min, children: [
+                      Text(_error!),
+                      TextButton(
+                          style: TextButton.styleFrom(foregroundColor: _navy),
+                          onPressed: _load,
+                          child: const Text('إعادة المحاولة')),
+                    ]))
+                  : RefreshIndicator(
+                      onRefresh: _load,
+                      child: ListView(
+                          padding: const EdgeInsets.all(20),
+                          physics: const AlwaysScrollableScrollPhysics(),
+                          children: [
+                            if (_busy)
+                              const LinearProgressIndicator(color: _navy),
+                            if (requiredDocuments.isNotEmpty ||
+                                requiredRegistrations.isNotEmpty ||
+                                photoNeedsAction)
+                              const Padding(
+                                padding: EdgeInsets.only(bottom: 10),
+                                child: Text('وثائق تحتاج إلى إجراء',
                                     style: TextStyle(
-                                        color: Color(0xFF667085), height: 1.6)),
-                                const SizedBox(height: 12),
-                                OutlinedButton.icon(
-                                  style: OutlinedButton.styleFrom(
-                                      foregroundColor: _navy,
-                                      side: const BorderSide(
-                                          color: Color(0xFFCCD6E6))),
-                                  onPressed:
-                                      _busy ? null : _stopForVehicleChange,
-                                  icon:
-                                      const Icon(Icons.pause_rounded, size: 18),
-                                  label: const Text(
-                                      'إيقاف استقبال الطلبات للتبديل'),
-                                ),
-                              ]),
-                          SizedBox(
-                              height: 48,
-                              child: FilledButton.icon(
-                                  style: FilledButton.styleFrom(
-                                      backgroundColor: _gold,
-                                      foregroundColor: _navy),
-                                  onPressed: _busy ? null : () => _edit(),
-                                  icon: const Icon(Icons.add),
-                                  label: const Text('إضافة مركبة'))),
-                          const SizedBox(height: 16),
-                          for (final v in (_data!['vehicles'] as List)
-                              .cast<Map<String, dynamic>>()
-                              .where((v) => v['effectiveStatus'] != 'REMOVED'))
-                            _vehicle(v),
-                          RegistrationCard(title: 'وثائق السائق', children: [
-                            for (final doc in (_data!['documents'] as List)
-                                .cast<Map<String, dynamic>>())
-                              ListTile(
-                                  contentPadding: EdgeInsets.zero,
-                                  title: Text(doc['kind'] == 'nationalId'
-                                      ? 'البطاقة الوطنية'
-                                      : 'إجازة السوق / رخصة القيادة'),
-                                  subtitle: Text(doc['uploaded'] == true
-                                      ? _status(doc['status'])
-                                      : 'لم تُرفع الوثيقة'),
-                                  trailing: TextButton(
-                                      style: TextButton.styleFrom(
-                                          foregroundColor: _navy),
-                                      onPressed: _busy
-                                          ? null
-                                          : () => _renewDocument(doc),
-                                      child: const Text('تحديث'))),
-                          ]),
-                          if ((_data!['vehicles'] as List)
-                              .any((v) => v['effectiveStatus'] == 'REMOVED'))
-                            ExpansionTile(
-                                title: const Text('المركبات المؤرشفة'),
+                                        color: _navy,
+                                        fontSize: 18,
+                                        fontWeight: FontWeight.w700)),
+                              ),
+                            for (final doc in requiredDocuments)
+                              _personalDocument(doc, highlight: true),
+                            if (photoNeedsAction)
+                              _requiredDocument(
+                                name: 'الصورة الشخصية',
+                                status: photo['uploaded'] == true
+                                    ? _status(photo['status'])
+                                    : 'لم تُرفع الصورة',
+                                reason: photo['review']?['reason']?.toString(),
+                                action: 'التقاط صورة شخصية',
+                                onPressed: _captureProfilePhoto,
+                              ),
+                            if (photo?['status'] == 'PENDING_REVIEW')
+                              const RegistrationCard(
+                                title: 'الصورة الشخصية',
                                 children: [
-                                  for (final v in (_data!['vehicles'] as List)
-                                      .cast<Map<String, dynamic>>()
-                                      .where((v) =>
-                                          v['effectiveStatus'] == 'REMOVED'))
-                                    _vehicle(v),
+                                  Text('صورتك بانتظار اعتماد الإدارة.')
+                                ],
+                              ),
+                            for (final vehicle in requiredRegistrations)
+                              _requiredRegistration(vehicle),
+                            RegistrationCard(
+                                title: 'المركبة المستخدمة للعمل',
+                                children: [
+                                  Text(
+                                      _data!['eligibility']?['eligible'] == true
+                                          ? 'مركبتك ووثائقك معتمدة للعمل.'
+                                          : DriverVehicleService.message(
+                                              _data!['eligibility']?['code'] ??
+                                                  ''),
+                                      style: const TextStyle(
+                                          color: _navy, height: 1.7)),
+                                  const SizedBox(height: 10),
+                                  const Text(
+                                      'يمكنك إضافة أكثر من مركبة واختيار مركبة معتمدة واحدة للعمل. أوقف استقبال الطلبات وأكمل طلبك الجاري قبل التبديل.',
+                                      style: TextStyle(
+                                          color: Color(0xFF667085),
+                                          height: 1.6)),
+                                  const SizedBox(height: 12),
+                                  OutlinedButton.icon(
+                                    style: OutlinedButton.styleFrom(
+                                        foregroundColor: _navy,
+                                        side: const BorderSide(
+                                            color: Color(0xFFCCD6E6))),
+                                    onPressed:
+                                        _busy ? null : _stopForVehicleChange,
+                                    icon: const Icon(Icons.pause_rounded,
+                                        size: 18),
+                                    label: const Text(
+                                        'إيقاف استقبال الطلبات للتبديل'),
+                                  ),
                                 ]),
-                        ])),
-      ));
+                            SizedBox(
+                                height: 48,
+                                child: FilledButton.icon(
+                                    style: FilledButton.styleFrom(
+                                        backgroundColor: _gold,
+                                        foregroundColor: _navy),
+                                    onPressed: _busy ? null : () => _edit(),
+                                    icon: const Icon(Icons.add),
+                                    label: const Text('إضافة مركبة'))),
+                            const SizedBox(height: 16),
+                            for (final v in (_data!['vehicles'] as List)
+                                .cast<Map<String, dynamic>>()
+                                .where(
+                                    (v) => v['effectiveStatus'] != 'REMOVED'))
+                              _vehicle(v),
+                            if (documents
+                                .any((doc) => !requiredDocuments.contains(doc)))
+                              RegistrationCard(
+                                  title: 'وثائق السائق',
+                                  children: [
+                                    for (final doc in documents)
+                                      if (!requiredDocuments.contains(doc))
+                                        _personalDocument(doc),
+                                  ]),
+                            if ((_data!['vehicles'] as List)
+                                .any((v) => v['effectiveStatus'] == 'REMOVED'))
+                              ExpansionTile(
+                                  title: const Text('المركبات المؤرشفة'),
+                                  children: [
+                                    for (final v in (_data!['vehicles'] as List)
+                                        .cast<Map<String, dynamic>>()
+                                        .where((v) =>
+                                            v['effectiveStatus'] == 'REMOVED'))
+                                      _vehicle(v),
+                                  ]),
+                          ])),
+        ));
+  }
 }
 
 class _VehicleEditor extends StatefulWidget {
@@ -465,7 +719,12 @@ class _VehicleEditorState extends State<_VehicleEditor> {
                       label: 'سنوية المركبة',
                       compact: true,
                       isRequired: true,
-                      allowedExtensions: const ['jpg', 'jpeg', 'png', 'heic'],
+                      allowedExtensions: const [
+                        'jpg',
+                        'jpeg',
+                        'png',
+                        if (!Environment.isProduction) 'heic'
+                      ],
                       maxSizeMB: 4,
                       onFileSelected: (f) => setState(() => _file = f),
                       onFileRemoved: () => setState(() => _file = null)),
@@ -520,37 +779,84 @@ class _PersonalDocumentEditorState extends State<_PersonalDocumentEditor> {
 
   @override
   Widget build(BuildContext context) => Directionality(
-      textDirection: TextDirection.rtl,
-      child: Scaffold(
+        textDirection: TextDirection.rtl,
+        child: Scaffold(
+          backgroundColor: const Color(0xFFF4F6FA),
           appBar: AppBar(
-              backgroundColor: Colors.white,
-              surfaceTintColor: Colors.transparent,
-              scrolledUnderElevation: 0,
-              title: const Text('تحديث الوثيقة'),
-              foregroundColor: _navy),
-          body: ListView(padding: const EdgeInsets.all(20), children: [
-            const Text(
-                'استبدال الوثيقة يتطلب مراجعتها مجددًا، وقد يتوقف استقبال الطلبات حتى اعتمادها. يمكنك إكمال الطلب الجاري.',
-                style: TextStyle(height: 1.7, color: _navy)),
-            const SizedBox(height: 20),
-            AbsorbPointer(
-                absorbing: _busy,
-                child: FileUploadWidget(
-                    label: widget.kind == 'nationalId'
-                        ? 'البطاقة الوطنية'
-                        : 'إجازة السوق / رخصة القيادة',
-                    compact: true,
-                    isRequired: true,
-                    allowedExtensions: const ['jpg', 'jpeg', 'png', 'heic'],
-                    maxSizeMB: 4,
-                    onFileSelected: (f) => setState(() => _file = f),
-                    onFileRemoved: () => setState(() => _file = null))),
-            if (_error != null) Text(_error!),
-            const SizedBox(height: 20),
-            FilledButton(
+            backgroundColor: Colors.white,
+            surfaceTintColor: Colors.transparent,
+            scrolledUnderElevation: 0,
+            title: const Text('تحديث الوثيقة'),
+            foregroundColor: _navy,
+          ),
+          body: ListView(
+            padding: const EdgeInsets.all(20),
+            children: [
+              RegistrationCard(
+                title: widget.kind == 'nationalId'
+                    ? 'البطاقة الوطنية'
+                    : 'إجازة السوق / رخصة القيادة',
+                children: [
+                  const Text('أرفق صورة واضحة تظهر فيها بيانات الوثيقة كاملة.',
+                      style: TextStyle(height: 1.6, color: Color(0xFF39455A))),
+                  const SizedBox(height: 8),
+                  AbsorbPointer(
+                    absorbing: _busy,
+                    child: FileUploadWidget(
+                      label: 'صورة الوثيقة',
+                      hint: 'الحد الأقصى لحجم الصورة ٤ ميغابايت.',
+                      compact: true,
+                      allowedExtensions: const [
+                        'jpg',
+                        'jpeg',
+                        'png',
+                        if (!Environment.isProduction) 'heic'
+                      ],
+                      maxSizeMB: 4,
+                      onFileSelected: (file) => setState(() {
+                        _file = file;
+                        _error = null;
+                      }),
+                      onFileRemoved: () => setState(() {
+                        _file = null;
+                        _error = null;
+                      }),
+                    ),
+                  ),
+                  if (_error != null) ...[
+                    const SizedBox(height: 12),
+                    Text(_error!,
+                        style: const TextStyle(color: Color(0xFF9C251F))),
+                  ],
+                ],
+              ),
+            ],
+          ),
+          bottomNavigationBar: ColoredBox(
+            color: Colors.white,
+            child: SafeArea(
+              top: false,
+              minimum: const EdgeInsets.fromLTRB(20, 12, 20, 12),
+              child: FilledButton.icon(
                 onPressed: _busy || _file == null ? null : _save,
                 style: FilledButton.styleFrom(
-                    backgroundColor: _navy, foregroundColor: Colors.white),
-                child: Text(_busy ? 'جارٍ الرفع…' : 'إرسال للمراجعة')),
-          ])));
+                  backgroundColor: _navy,
+                  foregroundColor: Colors.white,
+                  disabledBackgroundColor: const Color(0xFFE9EEF5),
+                  disabledForegroundColor: const Color(0xFF53637A),
+                  minimumSize: const Size(0, 52),
+                  shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12)),
+                ),
+                icon: _busy
+                    ? const SizedBox.square(
+                        dimension: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2))
+                    : const Icon(Icons.send_outlined, size: 20),
+                label: Text(_busy ? 'جارٍ الرفع…' : 'إرسال للمراجعة'),
+              ),
+            ),
+          ),
+        ),
+      );
 }

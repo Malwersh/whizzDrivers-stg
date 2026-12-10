@@ -4,6 +4,13 @@ import '../config/environment.dart';
 import 'cognito_token_service.dart';
 
 class DriverVehicleService {
+  static bool requiresDocumentAttention(String? code) => const {
+        'DRIVER_DOCUMENT_REVIEW_REQUIRED',
+        'VEHICLE_INITIAL_REVIEW_REQUIRED',
+        'ACTIVE_VEHICLE_NOT_APPROVED',
+        'ACTIVE_VEHICLE_REFERENCE_CHANGED',
+      }.contains(code);
+
   static String message(String code) => switch (code) {
         'VEHICLE_CHANGE_REQUIRES_OFFLINE' =>
           'أوقف استقبال الطلبات وأكمل الطلب الجاري قبل تغيير المركبة أو إزالتها.',
@@ -11,7 +18,7 @@ class DriverVehicleService {
           'تغيرت البيانات. حدّث الصفحة ثم حاول مجددًا.',
         'VEHICLE_INITIAL_REVIEW_REQUIRED' =>
           'مركبتك المسجلة تحتاج إلى مراجعة أولية من الإدارة.',
-        'ACTIVE_VEHICLE_NOT_APPROVED' =>
+        'ACTIVE_VEHICLE_NOT_APPROVED' || 'ACTIVE_VEHICLE_REFERENCE_CHANGED' =>
           'اختر مركبة معتمدة وصالحة للعمل من القائمة أدناه.',
         'DRIVER_DOCUMENT_REVIEW_REQUIRED' =>
           'تحتاج إجازة السوق أو البطاقة الوطنية إلى مراجعة الإدارة.',

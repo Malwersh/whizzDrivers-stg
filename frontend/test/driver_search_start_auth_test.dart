@@ -36,6 +36,29 @@ void main() {
           return http.Response('{"data":{"isVerified":true}}', 200);
         }));
   });
+  test('approved account with an expired document gets the document refusal',
+      () async {
+    await expectLater(
+      DriverSearchApiService.checkSearchEligibility(
+        tokenProvider: () async => 'current',
+        client: MockClient((_) async => http.Response(jsonEncode({
+          'data': {
+            'isVerified': true,
+            'drivingLicenseStatus': 'EXPIRED',
+            'nationalIdStatus': 'APPROVED',
+            'vehicleEligibility': {
+              'eligible': false,
+              'code': 'DRIVER_DOCUMENT_REVIEW_REQUIRED',
+            },
+          },
+        }), 200)),
+      ),
+      throwsA(isA<DriverSearchStartException>()
+          .having((e) => e.code, 'code', 'DRIVER_DOCUMENT_REVIEW_REQUIRED')
+          .having((e) => e.message, 'message', contains('إجازة السوق'))),
+    );
+  });
+
   test('position refresh uses current auth and reports server failure',
       () async {
     final ok = await DriverSearchApiService.refreshSearchPosition(
@@ -129,6 +152,21 @@ void main() {
     expect(result['success'], false);
     expect(result['message'], 'المنطقة غير متاحة');
   });
+  test('legacy vehicle review denial provides the document review code', () async {
+    final response = await DriverSearchApiService.startSearching(
+      latitude: 31.9,
+      longitude: 44.4,
+      tokenProvider: () async => 'session',
+      client: MockClient((_) async => http.Response(
+        jsonEncode({'message': 'تحتاج المركبة أو وثائقك إلى مراجعة.'}),
+        403,
+        headers: {'content-type': 'application/json; charset=utf-8'},
+      )),
+    );
+
+    expect(response['code'], 'DRIVER_DOCUMENT_REVIEW_REQUIRED');
+  });
+
   test(
       'only the authoritative unserved-location rejection opens coverage handling',
       () async {

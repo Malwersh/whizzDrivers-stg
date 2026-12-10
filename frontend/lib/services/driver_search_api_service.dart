@@ -8,6 +8,7 @@ import '../config/environment.dart';
 import '../providers/driver_auth_provider.dart';
 import 'driver_location_mode.dart';
 import 'driver_offer_device.dart';
+import 'driver_vehicle_service.dart';
 
 class DriverSearchStartException implements Exception {
   final String message;
@@ -81,6 +82,28 @@ class DriverSearchApiService {
           'حسابك بانتظار تحقق الإدارة. يمكنك بدء العمل بعد الموافقة.',
           code: 'APPROVAL_REQUIRED');
     }
+    final vehicleEligibility = profile['vehicleEligibility'];
+    if (vehicleEligibility is Map && vehicleEligibility['eligible'] == false) {
+      final code = vehicleEligibility['code']?.toString();
+      if (DriverVehicleService.requiresDocumentAttention(code)) {
+        final documents = [
+          if (code == 'DRIVER_DOCUMENT_REVIEW_REQUIRED' &&
+              profile['drivingLicenseStatus'] is String &&
+              profile['drivingLicenseStatus'] != 'APPROVED')
+            'إجازة السوق',
+          if (code == 'DRIVER_DOCUMENT_REVIEW_REQUIRED' &&
+              profile['nationalIdStatus'] is String &&
+              profile['nationalIdStatus'] != 'APPROVED')
+            'البطاقة الوطنية',
+        ];
+        throw DriverSearchStartException(
+          documents.isEmpty
+              ? DriverVehicleService.message(code!)
+              : 'تحتاج إلى مراجعة ${documents.join(' و')} قبل استقبال الطلبات.',
+          code: code,
+        );
+      }
+    }
   }
 
   /// Start searching for orders
@@ -148,7 +171,13 @@ class DriverSearchApiService {
                       data['code'] == null &&
                       data['message'] == 'لا يمكن تحديد المنطقة من موقعك الحالي'
                   ? 'OUTSIDE_SERVICE_AREA'
-                  : data['code'],
+                  : data['code'] ??
+                      (response.statusCode == 403 &&
+                              data['message'] is String &&
+                              (data['message'] as String).startsWith(
+                                  'تحتاج المركبة أو وثائقك إلى مراجعة')
+                          ? 'DRIVER_DOCUMENT_REVIEW_REQUIRED'
+                          : null),
           'statusCode': response.statusCode,
           'message': response.statusCode == 401
               ? 'تعذر تجديد جلسة الدخول. أعد تسجيل الدخول.'

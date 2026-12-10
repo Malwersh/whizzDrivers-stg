@@ -1,3 +1,5 @@
+import '../../services/push_notifications_service.dart';
+import '../more/screens/vehicle_info_screen.dart';
 import 'dart:async';
 import '../../providers/driver_auth_provider.dart';
 import '../../services/wallet_api_service.dart';
@@ -96,6 +98,10 @@ class _NotificationsScreenState extends ConsumerState<NotificationsScreen> {
       case DriverNotificationDestination.wallet:
         ref.read(walletRefreshProvider.notifier).state++;
         ref.read(selectedTabProvider.notifier).state = DriverTabs.wallet;
+      case DriverNotificationDestination.documents:
+        await Navigator.of(context).push(MaterialPageRoute<void>(
+          builder: (_) => const VehicleInfoScreen(),
+        ));
       case DriverNotificationDestination.profile:
         await Navigator.of(context).push(MaterialPageRoute<void>(
           builder: (_) => const AccountDetailsScreen(),
@@ -307,6 +313,7 @@ String notificationDayLabel(Map item, {DateTime? now}) {
 
 enum DriverNotificationDestination {
   wallet('عرض المحفظة', 'تحديث المحفظة', Icons.account_balance_wallet_outlined),
+  documents('عرض الوثائق', 'تحديث وثائق السائق', Icons.description_outlined),
   profile('عرض الملف الشخصي', 'تحديث الملف الشخصي', Icons.person_outline),
   trips('عرض رحلاتي', 'تحديث الرحلة', Icons.route_outlined),
   support('فتح الدعم', 'رد من الدعم', Icons.chat_bubble_outline),
@@ -328,6 +335,7 @@ enum DriverNotificationDestination {
         'wallet_cod_lifecycle' ||
         'driver_exception_financial_updated' =>
           wallet,
+        'driver_document_review_changed' => documents,
         'driver_review_changed' || 'driver_name_change_reviewed' => profile,
         'driver_return_task_updated' => trips,
         'support_reply' => support,
@@ -366,7 +374,10 @@ class DriverNotificationCard extends StatelessWidget {
     final type = '${item['type'] ?? ''}',
         title = '${item['title'] ?? ''}'.trim(),
         body = '${item['body'] ?? ''}'.trim();
-    final destination = DriverNotificationDestination.fromType(type);
+    final destination = PushNotificationsService.isDocumentsEvent(
+            {'type': type, 'action': item['action']})
+        ? DriverNotificationDestination.documents
+        : DriverNotificationDestination.fromType(type);
     final offer = destination == DriverNotificationDestination.offers;
     final expired = offer && _offerEnded(item);
     final action = expired

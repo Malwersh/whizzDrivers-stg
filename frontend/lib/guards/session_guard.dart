@@ -143,8 +143,6 @@ class SessionGuard {
     switch (status) {
       case 'PENDING_PROFILE':
         return !currentLocation.startsWith('/profile-completion');
-      case 'PENDING_REVIEW':
-        return !currentLocation.startsWith('/pending-review');
       case 'REJECTED':
         return !currentLocation.startsWith('/profile-rejected');
       case 'SUSPENDED':
@@ -160,10 +158,6 @@ class SessionGuard {
       case 'PENDING_PROFILE':
         debugPrint('📝 SessionGuard: ملف شخصي غير مكتمل، التوجيه لإكمال التسجيل');
         _router!.go('/profile-completion');
-        break;
-      case 'PENDING_REVIEW':
-        debugPrint('⏳ SessionGuard: ملف شخصي قيد المراجعة');
-        _router!.go('/pending-review');
         break;
       case 'REJECTED':
         debugPrint('❌ SessionGuard: ملف شخصي مرفوض');

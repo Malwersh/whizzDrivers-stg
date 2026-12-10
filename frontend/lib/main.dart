@@ -191,8 +191,19 @@ class _MyAppState extends riverpod.ConsumerState<MyApp>
             await PushNotificationsService.stashPendingTabFromTap(message);
 
             final data = message.data;
+            if (PushNotificationsService.isDocumentsEvent(data)) {
+              if (!mounted) return;
+              final router = ref.read(routerProvider);
+              final path = router.routeInformationProvider.value.uri.path;
+              if (path == '/splash' || path == '/profile-check') return;
+              await PushNotificationsService.consumePendingDocumentsFromTap();
+              if (mounted && path != '/driver-documents') {
+                unawaited(router.push<void>('/driver-documents'));
+              }
+              return;
+            }
             if (PushNotificationsService.isProfileEvent(data)) {
-              if (mounted) ref.read(routerProvider).go('/pending-review');
+              if (mounted) ref.read(routerProvider).go('/');
               return;
             }
             final type = (data['type'] ?? '').toString().trim();

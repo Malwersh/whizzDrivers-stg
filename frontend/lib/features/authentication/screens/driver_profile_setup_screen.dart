@@ -190,7 +190,7 @@ class _DriverProfileSetupScreenState
         throw StateError(
             'تعذر حفظ الملف. تأكد من أن منطقة العمل ما زالت مفتوحة.');
       }
-      if (mounted) context.go('/pending-review');
+      if (mounted) context.go('/');
     } catch (error) {
       if (mounted) {
         setState(() => _error = error is StateError
