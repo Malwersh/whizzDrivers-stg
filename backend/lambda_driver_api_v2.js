@@ -1324,7 +1324,7 @@ async function getDriverProfile(username, fallbackDriverIds, accessToken, header
 
     const performance=process.env.DRIVER_PERFORMANCE_SNAPSHOT_READS_ENABLED==='true'?await require('./driver-performance-snapshot').readSnapshot({db:dynamodb,GetCommand,driverId:username,includeDetails:false}):null;
     const view=performance?{...profile,customerRating:performance.ratingAllTime?.average??null,customerRatingCount:performance.ratingAllTime?.count??0,performanceProjection:performance.projection}:profile;
-    const {pendingProfilePhotoUrl,approvedProfilePhotoUrl,personalDocumentReview,nameChangeRequest,...safeView}=view;
+    const {pendingProfilePhotoUrl,approvedProfilePhotoUrl,personalDocumentReview,pendingPersonalDocuments,nameChangeRequest,...safeView}=view;
     const review=personalDocumentReview?.profilePhoto;
     const photoReviewStatus=pendingProfilePhotoUrl
       ? review?.documentUrl===pendingProfilePhotoUrl ? review.status : 'PENDING_REVIEW'
@@ -1834,6 +1834,16 @@ async function uploadDriverDocument(username, fallbackDriverIds, accessToken, bo
         {Update:{...guard,UpdateExpression:'SET #photo=:photo,#time=:time',
           ExpressionAttributeNames:{...guard.ExpressionAttributeNames,'#photo':'pendingProfilePhotoUrl','#time':'updatedAt'},
           ExpressionAttributeValues:{...guard.ExpressionAttributeValues,':photo':documentUrl,':time':now}}}
+      ]}));
+    } else if ((documentType === 'driving_license' || documentType === 'national_id') &&
+        (isDriverApproved(ownerProfile) || ownerProfile?.personalDocumentReview?.[urlField.slice(0, -3)])) {
+      const kind = urlField.slice(0, -3);
+      const guard = require('./driver-vehicles-308').fence(DRIVERS_TABLE, {driverId: username}, ownerProfile).ConditionCheck;
+      await dynamodb.send(new TransactWriteCommand({TransactItems: [
+        {Update:{...guard,UpdateExpression:'SET #pending=:pending,#time=:time',
+          ExpressionAttributeNames:{...guard.ExpressionAttributeNames,'#pending':'pendingPersonalDocuments','#time':'updatedAt'},
+          ExpressionAttributeValues:{...guard.ExpressionAttributeValues,
+            ':pending':{...ownerProfile.pendingPersonalDocuments,[kind]:{url:documentUrl,submittedAt:now}},':time':now}}}
       ]}));
     } else if (urlField && !body.vehicleId) {
       await dynamodb.send(new UpdateCommand({
