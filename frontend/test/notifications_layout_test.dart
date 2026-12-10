@@ -1,8 +1,26 @@
+import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:wizz_driver/services/push_notifications_service.dart';
 import 'package:wizz_driver/features/notifications/notifications_screen.dart';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('document tap replaces the pending inbox tab and is consumed once',
+      () async {
+    SharedPreferences.setMockInitialValues({'pendingTabIndexFromPushTap': 4});
+
+    await PushNotificationsService.stashPendingTabFromTap(const RemoteMessage(
+      data: {'type': 'driver_document_review_changed', 'action': 'open_wallet'},
+    ));
+
+    expect(await PushNotificationsService.consumePendingTabFromTap(), isNull);
+    expect(await PushNotificationsService.consumePendingDocumentsFromTap(), isTrue);
+    expect(await PushNotificationsService.consumePendingDocumentsFromTap(), isFalse);
+  });
+
   test('notification grouping follows Baghdad day across UTC midnight', () {
     final now = DateTime.parse('2026-10-28T22:00:00Z');
     expect(
@@ -18,6 +36,7 @@ void main() {
     final expected = {
       'wallet_topup_approved': DriverNotificationDestination.wallet,
       'wallet_transfer_completed': DriverNotificationDestination.wallet,
+      'driver_document_review_changed': DriverNotificationDestination.documents,
       'driver_review_changed': DriverNotificationDestination.profile,
       'driver_name_change_reviewed': DriverNotificationDestination.profile,
       'driver_return_task_updated': DriverNotificationDestination.trips,
@@ -30,6 +49,26 @@ void main() {
       expect(DriverNotificationDestination.fromType(entry.key), entry.value);
     }
   });
+  testWidgets('document review card opens the documents destination',
+      (tester) async {
+    DriverNotificationDestination? selected;
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: DriverNotificationCard(
+          item: const {
+            'type': 'driver_document_review_changed',
+            'title': 'وثيقة تحتاج إلى تصحيح',
+          },
+          onOpen: (destination) => selected = destination,
+        ),
+      ),
+    ));
+
+    expect(find.text('عرض الوثائق'), findsOneWidget);
+    await tester.tap(find.text('عرض الوثائق'));
+    expect(selected, DriverNotificationDestination.documents);
+  });
+
   testWidgets('only offers within their deadline can open the offers screen',
       (tester) async {
     final now = DateTime.now();

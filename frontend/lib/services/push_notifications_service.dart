@@ -35,7 +35,8 @@ Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
   // Best-effort: stash wave-offer info so the UI can render it when the user
   // later taps the notification (background/lock-screen cases).
   try {
-    if (!PushNotificationsService.isWalletEvent(message.data)) {
+    if (!PushNotificationsService.isWalletEvent(message.data) &&
+        !PushNotificationsService.isDocumentsEvent(message.data)) {
       await PushNotificationsService.stashWaveOfferFromTap(message);
       await PushNotificationsService.stashPendingTabFromTap(message);
     }
@@ -49,6 +50,10 @@ class PushNotificationsService {
   static bool _soundListener=false;
   static final _profileEvents = StreamController<RemoteMessage>.broadcast();
   static Stream<RemoteMessage> get profileEvents => _profileEvents.stream;
+  static bool isDocumentsEvent(Map<String, dynamic> data) =>
+      data['type'] == 'driver_document_review_changed' ||
+      data['action'] == 'open_driver_documents';
+
   static bool isProfileEvent(Map<String, dynamic> data) =>
       data['type'] == 'driver_review_changed';
   static final _walletEvents = StreamController<RemoteMessage>.broadcast();
@@ -75,6 +80,7 @@ class PushNotificationsService {
   static const String _pendingWaveOfferKey = 'pendingWaveOfferFromPushTap';
 
   // Used to request navigation to a specific bottom tab after cold start.
+  static const _pendingDocumentsKey = 'pendingDriverDocumentsFromPushTap';
   static const String _pendingTabIndexKey = 'pendingTabIndexFromPushTap';
 
   static Future<void> initialize(
@@ -150,13 +156,17 @@ class PushNotificationsService {
         }catch(_){/* A signed-out device must not announce an offer. */}
       }
       if (isWalletEvent(message.data)) _walletEvents.add(message);
-      if (isProfileEvent(message.data)) _profileEvents.add(message);
+      if (isProfileEvent(message.data) || isDocumentsEvent(message.data)) {
+        _profileEvents.add(message);
+      }
     });
 
     // Handle notification taps (background -> foreground)
     FirebaseMessaging.onMessageOpenedApp.listen((message) async {
       if (OfferClosureInbox.isClosure(message.data)) await stashWaveOfferFromTap(message);
-      if (isProfileEvent(message.data)) _profileEvents.add(message);
+      if (isProfileEvent(message.data) || isDocumentsEvent(message.data)) {
+        _profileEvents.add(message);
+      }
       debugPrint(
           '📲 Push tap (onMessageOpenedApp) data keys: ${message.data.keys.toList()}');
       debugPrint('📲 Push tap (onMessageOpenedApp) data: ${message.data}');
@@ -256,6 +266,7 @@ class PushNotificationsService {
       final prefs = await SharedPreferences.getInstance();
       await prefs.remove(_pendingWaveOfferKey);
       await prefs.remove(_pendingTabIndexKey);
+      await prefs.remove(_pendingDocumentsKey);
     } catch (_) { /* Token unregister must still run if local cleanup fails. */ }
     final token = _lastKnownFcmToken;
     final idToken = _lastRegistrationIdToken;
@@ -431,6 +442,12 @@ class PushNotificationsService {
   static Future<void> stashPendingTabFromTap(RemoteMessage message) async {
     try {
       final data = message.data;
+      if (isDocumentsEvent(data)) {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setBool(_pendingDocumentsKey, true);
+        await prefs.remove(_pendingTabIndexKey);
+        return;
+      }
       final type = (data['type'] ?? '').toString().trim();
       final action = (data['action'] ?? '').toString().trim();
 
@@ -453,6 +470,13 @@ class PushNotificationsService {
     } catch (_) {
       // ignore
     }
+  }
+
+  static Future<bool> consumePendingDocumentsFromTap() async {
+    final prefs = await SharedPreferences.getInstance();
+    if (prefs.getBool(_pendingDocumentsKey) != true) return false;
+    await prefs.remove(_pendingDocumentsKey);
+    return true;
   }
 
   static Future<int?> consumePendingTabFromTap() async {

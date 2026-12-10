@@ -1,3 +1,4 @@
+import '../../features/more/screens/vehicle_info_screen.dart';
 import '../../screens/auth/profile_check_screen.dart';
 import '../../features/wallet/screens/zaincash_payment_screen.dart';
 import 'package:flutter/material.dart';
@@ -65,6 +66,10 @@ GoRouter router(Ref ref) {
         isAuthenticated = await authService.checkAuthentication();
       } catch (_) {
         return '/profile-check';
+      }
+
+      if (state.uri.path == '/driver-documents') {
+        return isAuthenticated ? null : '/login';
       }
 
       final isAuthRoute =
@@ -221,6 +226,18 @@ GoRouter router(Ref ref) {
           final phone = extra?['phone'] as String? ?? '';
           return DriverProfileSetupScreen(phoneNumber: phone);
         },
+      ),
+      GoRoute(
+        path: '/driver-documents',
+        builder: (context, state) => VehicleInfoScreen(
+          onBack: () {
+            if (context.canPop()) {
+              context.pop();
+            } else {
+              context.go('/splash');
+            }
+          },
+        ),
       ),
       GoRoute(
         path: '/pending-review',

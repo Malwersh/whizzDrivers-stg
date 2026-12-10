@@ -111,6 +111,13 @@ class _SplashPageState extends ConsumerState<SplashPage>
           debugPrint('🔀 Splash: Profile incomplete → ${profileStatus.redirectPath}');
           await Future.delayed(const Duration(milliseconds: 300));
           if (!mounted) return;
+          final showDocuments =
+              await PushNotificationsService.consumePendingDocumentsFromTap();
+          if (!mounted) return;
+          if (showDocuments) {
+            context.go('/driver-documents');
+            return;
+          }
           final path = profileStatus.redirectPath!;
           final phone = profileStatus.profileData?['phoneNumber'];
           context.go(
@@ -159,6 +166,13 @@ class _SplashPageState extends ConsumerState<SplashPage>
         // consume it here (after auth/profile checks) to avoid cold-start races.
         if (!mounted) return;
         await Future.delayed(const Duration(milliseconds: 300));
+        final showDocuments =
+            await PushNotificationsService.consumePendingDocumentsFromTap();
+        if (!mounted) return;
+        if (showDocuments) {
+          context.go('/driver-documents');
+          return;
+        }
         final pendingTab = await PushNotificationsService.consumePendingTabFromTap();
         if (!mounted) return;
         if (pendingTab != null) {

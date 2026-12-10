@@ -33,6 +33,71 @@ Map<String, dynamic> data() => {
       ]
     };
 void main() {
+  testWidgets('missing selfie is actionable in the requirements section',
+      (tester) async {
+    await tester.pumpWidget(MaterialApp(
+      home: VehicleInfoScreen(
+          loadVehicles: () async => {
+                ...data(),
+                'documents': [
+                  {
+                    'kind': 'profilePhoto',
+                    'uploaded': false,
+                    'status': 'MISSING'
+                  },
+                ],
+              }),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text('وثائق تحتاج إلى إجراء').hitTestable(), findsOneWidget);
+    expect(find.text('التقاط صورة شخصية').hitTestable(), findsOneWidget);
+  });
+
+  testWidgets('rejected license is shown first with a direct upload action',
+      (tester) async {
+    await tester.pumpWidget(MaterialApp(
+      home: VehicleInfoScreen(
+          loadVehicles: () async => {
+                ...data(),
+                'documents': [
+                  {
+                    'kind': 'drivingLicense',
+                    'uploaded': true,
+                    'status': 'REJECTED',
+                    'review': {'reason': 'الصورة غير واضحة'},
+                  },
+                  {
+                    'kind': 'nationalId',
+                    'uploaded': true,
+                    'status': 'APPROVED'
+                  },
+                ],
+              }),
+    ));
+    await tester.pumpAndSettle();
+
+    expect(find.text('وثائق تحتاج إلى إجراء').hitTestable(), findsOneWidget);
+    expect(
+        find.textContaining('الصورة غير واضحة').hitTestable(), findsOneWidget);
+    expect(find.text('رفع البطاقة الوطنية'), findsNothing);
+    await tester.tap(find.text('رفع إجازة السوق').hitTestable());
+    await tester.pumpAndSettle();
+    expect(find.text('تحديث الوثيقة'), findsOneWidget);
+    expect(find.textContaining('إجازة السوق / رخصة القيادة'), findsWidgets);
+    final send = tester.widget<FilledButton>(
+        find.byWidgetPredicate((widget) => widget is FilledButton));
+    expect(send.onPressed, isNull);
+    await tester.tap(find.text('إرفاق صورة أو ملف'));
+    await tester.pumpAndSettle();
+    expect(find.text('التقاط صورة بالكاميرا'), findsOneWidget);
+    expect(find.text('اختيار من معرض الصور'), findsOneWidget);
+    expect(find.text('اختيار من الملفات'), findsOneWidget);
+    expect(find.text('اختيار ملف PDF'), findsNothing);
+    await tester.tap(find.text('إلغاء'));
+    await tester.pumpAndSettle();
+    expect(find.text('تحديث الوثيقة'), findsOneWidget);
+  });
+
   testWidgets(
       'sole already approved vehicle is selected before displaying the page',
       (t) async {

@@ -1,3 +1,5 @@
+import '../more/screens/vehicle_info_screen.dart';
+import '../../services/driver_vehicle_service.dart';
 import '../../services/driver_service.dart';
 import '../../services/map_data_failure.dart';
 import 'widgets/outside_coverage_sheet.dart';
@@ -358,13 +360,86 @@ class _SparkHomeSimpleArabicState extends ConsumerState<SparkHomeSimpleArabic>
 
   // Stream listener for notification taps
   StreamSubscription<RemoteMessage>? _notificationTapSubscription;
+  StreamSubscription<RemoteMessage>? _documentReviewSubscription;
+  late Future<Map<String, dynamic>> _workRequirements;
+
+  void _refreshWorkRequirements() {
+    if (mounted) setState(() => _workRequirements = DriverVehicleService.request());
+  }
+
+  Future<void> _openWorkDocuments() async {
+    await Navigator.of(context).push(MaterialPageRoute<void>(
+      builder: (_) => const VehicleInfoScreen(),
+    ));
+    _refreshWorkRequirements();
+  }
+
+  Widget _workRequirementsCard() {
+    return FutureBuilder<Map<String, dynamic>>(
+      future: _workRequirements,
+      builder: (context, snapshot) {
+        final data = snapshot.data;
+        if (data == null) return const SizedBox.shrink();
+        final profile = data['profile'] as Map?;
+        final status = profile?['status'] ?? profile?['registrationStatus'];
+        final waiting = status == 'PENDING_REVIEW' || status == 'PENDING';
+        final documents = (data['documents'] as List? ?? []).whereType<Map>();
+        final outstanding = <String>[];
+        for (final document in documents) {
+          final replacement = document['replacement'] as Map?;
+          if (replacement?['status'] == 'PENDING_REVIEW') continue;
+          final rejectedReplacement = replacement?['status'] == 'REJECTED';
+          if (!rejectedReplacement &&
+              !const ['REJECTED', 'MISSING', 'EXPIRED'].contains(document['status'])) {
+            continue;
+          }
+          final name = switch (document['kind']) {
+            'drivingLicense' => 'إجازة السوق',
+            'nationalId' => 'البطاقة الوطنية',
+            'profilePhoto' => 'الصورة الشخصية',
+            _ => null,
+          };
+          if (name == null) continue;
+          final review = rejectedReplacement ? replacement : document['review'] as Map?;
+          final reason = review?['reason']?.toString().trim();
+          outstanding.add(reason == null || reason.isEmpty ? name : '$name · $reason');
+        }
+        if (!waiting && outstanding.isEmpty) return const SizedBox.shrink();
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 12),
+          child: Directionality(
+            textDirection: TextDirection.rtl,
+            child: ListTile(
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              tileColor: const Color(0xFFFFFAEC),
+              textColor: AppColors.secondary,
+              iconColor: AppColors.secondary,
+              leading: const Icon(Icons.description_outlined),
+              title: Text(outstanding.isEmpty
+                  ? 'حسابك بانتظار المراجعة'
+                  : 'أكمل متطلبات العمل'),
+              subtitle: Text(outstanding.isEmpty
+                  ? 'يمكنك متابعة حالة حسابك ووثائقك هنا.'
+                  : outstanding.join('\n'), maxLines: 3, overflow: TextOverflow.ellipsis),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: _openWorkDocuments,
+            ),
+          ),
+        );
+      },
+    );
+  }
+
 
   @override
   void initState() {
     super.initState();
+    _workRequirements = DriverVehicleService.request();
+    _documentReviewSubscription = PushNotificationsService.profileEvents.listen((_) => _refreshWorkRequirements());
     DriverSearchApiService.confirmedStopEvents
         .addListener(_onConfirmedSearchStop);
     _offerAuthSubscription = Amplify.Hub.listen(HubChannel.Auth, (event) {
+      if (event.eventName == 'SIGNED_IN') _refreshWorkRequirements();
       if (event.eventName == 'SIGNED_OUT' || event.eventName == 'SIGNED_IN') {
         _offerAuthEpoch++;
         _performancePreview.clear();
@@ -467,6 +542,7 @@ class _SparkHomeSimpleArabicState extends ConsumerState<SparkHomeSimpleArabic>
     super.didChangeAppLifecycleState(state);
     if (state == AppLifecycleState.resumed) {
       _startLocationWaves();
+      _refreshWorkRequirements();
       _displayLocationSubscription?.resume();
     } else {
       _locationWaveTimer?.cancel();
@@ -1159,6 +1235,48 @@ class _SparkHomeSimpleArabicState extends ConsumerState<SparkHomeSimpleArabic>
     return true;
   }
 
+  Future<bool> _showSearchDocumentNotice(Object error) async {
+    if (!mounted ||
+        error is! DriverSearchStartException ||
+        (error.code != 'APPROVAL_REQUIRED' &&
+            !DriverVehicleService.requiresDocumentAttention(error.code))) {
+      return false;
+    }
+    final openDocuments = await showModalBottomSheet<bool>(
+      context: context,
+      showDragHandle: true,
+      useSafeArea: true,
+      builder: (sheetContext) => Directionality(
+        textDirection: TextDirection.rtl,
+        child: SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text('استقبال الطلبات متوقف',
+                    style: Theme.of(sheetContext).textTheme.titleLarge),
+                const SizedBox(height: 12),
+                Text(error.message),
+                const SizedBox(height: 16),
+                FilledButton(
+                  onPressed: () => Navigator.pop(sheetContext, true),
+                  child: const Text('عرض الوثائق والمركبات'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    if (mounted && openDocuments == true) {
+      await _openWorkDocuments();
+    }
+    return true;
+  }
+
   Future<bool> _showSearchPhotoNotice(Object error) async {
     if (!mounted ||
         error is! DriverSearchStartException ||
@@ -1230,8 +1348,8 @@ class _SparkHomeSimpleArabicState extends ConsumerState<SparkHomeSimpleArabic>
     if (!mounted || _checkingCoverageForStart || _isStartingOnline) return;
     setState(() => _checkingCoverageForStart = true);
     try {
-      await _requireApprovedSearchPhoto();
       await DriverSearchApiService.checkSearchEligibility();
+      await _requireApprovedSearchPhoto();
       if (!mounted) return;
       // Recheck a fresh GPS point before opening the time picker. A dismissed
       // notice is not permission to search, and old coverage must not trap a
@@ -1248,6 +1366,7 @@ class _SparkHomeSimpleArabicState extends ConsumerState<SparkHomeSimpleArabic>
       _startStoresStatusAutoRefresh();
       _showSparkNowTimeSelection();
     } catch (error) {
+      if (await _showSearchDocumentNotice(error)) return;
       if (await _showSearchPhotoNotice(error)) return;
       if (await _showCoverageFailure(error)) return;
       if (mounted) {
@@ -1295,6 +1414,7 @@ class _SparkHomeSimpleArabicState extends ConsumerState<SparkHomeSimpleArabic>
       }
 
       Navigator.pop(context);
+      await DriverSearchApiService.checkSearchEligibility();
       await _requireApprovedSearchPhoto();
       if (!mounted) return;
 
@@ -1416,6 +1536,7 @@ class _SparkHomeSimpleArabicState extends ConsumerState<SparkHomeSimpleArabic>
       _startSearchTimer();
     } catch (error) {
       if (mounted) setState(() => _onlineSheetOpacity = 1);
+      if (await _showSearchDocumentNotice(error)) return;
       if (await _showSearchPhotoNotice(error)) return;
       if (await _showCoverageFailure(error)) return;
       if (mounted) {
@@ -3519,6 +3640,7 @@ class _SparkHomeSimpleArabicState extends ConsumerState<SparkHomeSimpleArabic>
   Widget _buildInitialContent() {
     return Column(
       children: [
+        _workRequirementsCard(),
         // Error message display
         if (_errorMessage != null)
           Container(
@@ -3613,6 +3735,7 @@ class _SparkHomeSimpleArabicState extends ConsumerState<SparkHomeSimpleArabic>
 
   @override
   void dispose() {
+    _documentReviewSubscription?.cancel();
     DriverSearchApiService.confirmedStopEvents
         .removeListener(_onConfirmedSearchStop);
     _searchPositionTimer?.cancel();
