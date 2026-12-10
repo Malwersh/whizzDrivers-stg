@@ -123,12 +123,11 @@ class ProfileCompletionService {
           ProfileStatusEnum.pendingProfile ||
           ProfileStatusEnum.pendingDocs =>
             '/driver-profile-setup',
-          ProfileStatusEnum.pendingReview => '/pending-review',
+          ProfileStatusEnum.pendingReview => null,
           ProfileStatusEnum.suspended ||
           ProfileStatusEnum.rejected =>
             '/account-status?status=${statusString.toUpperCase()}',
-          ProfileStatusEnum.active =>
-            profile['isVerified'] == false ? '/pending-review' : null,
+          ProfileStatusEnum.active => null,
         };
 
         debugPrint(

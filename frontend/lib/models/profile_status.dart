@@ -63,7 +63,10 @@ class ProfileStatus {
 
   /// Check if user can access the main app
   bool get canAccessMainApp =>
-      !needsRedirect && isComplete && status == ProfileStatusEnum.active;
+      !needsRedirect &&
+      isComplete &&
+      (status == ProfileStatusEnum.active ||
+          status == ProfileStatusEnum.pendingReview);
 
   /// Get user-friendly status message
   String get statusMessage {
