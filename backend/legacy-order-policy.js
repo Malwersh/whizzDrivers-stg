@@ -58,10 +58,19 @@ function canonicalFinancialPreparation(item,record){
 function driverProgressFence(target){
  const graph={heading_to_store:['assigned','accepted'],arrived_at_store:['heading_to_store'],picked_up:['arrived_at_store'],heading_to_customer:['picked_up'],arrived_at_customer:['heading_to_customer']};
  if(!graph[target])throw workflowRequired();
- const values={':lfSchema':1,':lfNull':null,':lfNotDeleted':false};
+ const values={':lfSchema':1,':lfFundingSchema':2,':lfCod':'COD',
+  ':lfAllocationV2':'ORDER_ALLOCATION_V2_DELIVERY_FUNDING',':lfNull':null,':lfNotDeleted':false};
+ const accepted=['financialAcceptance.schemaVersion=:lfSchema',
+  '(financialAcceptance.paymentMethod=:lfCod AND financialAcceptance.schemaVersion=:lfFundingSchema AND financialAcceptance.allocation.ruleVersion=:lfAllocationV2)'];
+ if(process.env.FINANCIAL_SETTLEMENT_MODEL==='FULL_CASH_AT_DELIVERY_V1'){
+  Object.assign(values,{':lfFullCashSchema':3,':lfFullCashModel':'FULL_CASH_AT_DELIVERY_V1',
+   ':lfFullCashRule':'ORDER_ALLOCATION_V3_FULL_CASH'});
+  accepted.push('(financialAcceptance.paymentMethod=:lfCod AND financialAcceptance.schemaVersion=:lfFullCashSchema AND financialAcceptance.settlementModel=:lfFullCashModel AND financialAcceptance.allocation.ruleVersion=:lfFullCashRule AND financialAcceptance.allocation.paymentMethod=:lfCod)');
+ }
  const previous=graph[target].map((v,i)=>{values[':lfPrev'+i]=v;return ':lfPrev'+i;});
  const absent=['returnCaseId','returnStatus','cancellationRequestId','cancellationStatus'].map(k=>'(attribute_not_exists('+k+') OR '+k+'=:lfNull)').join(' AND ');
- return {values,condition:'('+LEGACY_ONLY+') OR (attribute_exists(financialSnapshot) AND financialAcceptance.schemaVersion=:lfSchema AND attribute_not_exists(financialOutcome) AND attribute_not_exists(codFinancialEvidence) AND attribute_not_exists(deletionRequestId) AND attribute_not_exists(deletedAt) AND (attribute_not_exists(isDeleted) OR isDeleted=:lfNotDeleted) AND '+absent+' AND #status IN ('+previous.concat(':status').join(',')+'))'};
+ const validAcceptance='('+accepted.join(' OR ')+')';
+ return {values,condition:'('+LEGACY_ONLY+') OR (attribute_exists(financialSnapshot) AND '+validAcceptance+' AND attribute_not_exists(financialOutcome) AND attribute_not_exists(codFinancialEvidence) AND attribute_not_exists(deletionRequestId) AND attribute_not_exists(deletedAt) AND (attribute_not_exists(isDeleted) OR isDeleted=:lfNotDeleted) AND '+absent+' AND #status IN ('+previous.concat(':status').join(',')+'))'};
 }
 function customerStatusFilter(kind){
  if(!['active','completed'].includes(kind))throw Error('INVALID_STATUS_FILTER');
