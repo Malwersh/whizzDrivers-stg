@@ -126,76 +126,174 @@ class _LocationPermissionNoticeState extends State<LocationPermissionNotice>
                 ? 'يجمع تطبيق سائق شريك وز موقعك الدقيق ويستخدمه لتوزيع طلبات التوصيل وتتبع الرحلة أثناء توفرك للعمل، حتى عندما يكون التطبيق مغلقًا أو قيد الاستخدام في الخلفية. لتفعيل ذلك اختر «دائمًا» أو «السماح طوال الوقت» من صلاحيات الموقع في إعدادات التطبيق.'
                 : 'يجمع تطبيق سائق شريك وز موقعك الدقيق ويستخدمه لتوزيع طلبات التوصيل وتتبع الرحلة أثناء توفرك للعمل. عند اختيار «السماح طوال الوقت» يستمر تحديث الموقع حتى عندما يكون التطبيق مغلقًا أو قيد الاستخدام في الخلفية. يمكنك تغيير الإذن من إعدادات الهاتف.';
     const navy = Color(0xFF00296B);
+    final actionLabel = _opening
+        ? 'جارٍ الفتح…'
+        : needsRetry
+            ? 'إعادة الفحص'
+            : disabled
+                ? 'تفعيل'
+                : foreground
+                    ? 'تفعيل طوال الوقت'
+                    : 'تفعيل';
+
+    Future<void> showDisclosure() async {
+      await showModalBottomSheet<void>(
+        context: context,
+        isScrollControlled: true,
+        backgroundColor: Colors.white,
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+        ),
+        builder: (sheetContext) => SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Center(
+                  child: Container(
+                    width: 40,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFD0D5DD),
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 16),
+                Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(9),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFF0F4FA),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Icon(
+                        disabled
+                            ? Icons.location_off_outlined
+                            : Icons.location_on_outlined,
+                        color: navy,
+                        size: 22,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Text(
+                        title,
+                        style: const TextStyle(
+                          color: navy,
+                          fontSize: 16,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  description,
+                  style: const TextStyle(
+                    color: Color(0xFF475467),
+                    fontSize: 13.5,
+                    height: 1.7,
+                  ),
+                ),
+                const SizedBox(height: 18),
+                ElevatedButton(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: navy,
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(vertical: 13),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                  onPressed: () {
+                    Navigator.of(sheetContext).pop();
+                    if (needsRetry) {
+                      _refresh();
+                    } else {
+                      _openSettings();
+                    }
+                  },
+                  child: Text(
+                    needsRetry
+                        ? 'إعادة التحقق'
+                        : disabled
+                            ? 'فتح إعدادات الموقع'
+                            : 'فتح إعدادات التطبيق',
+                    style: const TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
     return Container(
-      margin: const EdgeInsets.only(bottom: 20),
+      margin: const EdgeInsets.only(bottom: 10),
       clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: const Color(0xFFD6DEEB))),
+        color: const Color(0xFFF4F7FC),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: const Color(0xFFD6DEEB)),
+      ),
       child: Material(
-          color: Colors.transparent,
-          child: InkWell(
-            onTap: _opening
-                ? null
-                : needsRetry
-                    ? _refresh
-                    : _openSettings,
-            child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Container(
-                          padding: const EdgeInsets.all(9),
-                          decoration: BoxDecoration(
-                              color: const Color(0xFFF0F4FA),
-                              borderRadius: BorderRadius.circular(10)),
-                          child: Icon(
-                              disabled
-                                  ? Icons.location_off_outlined
-                                  : Icons.location_on_outlined,
-                              color: navy,
-                              size: 22)),
-                      const SizedBox(width: 12),
-                      Expanded(
-                          child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                            Text(title,
-                                style: const TextStyle(
-                                    color: navy,
-                                    fontSize: 14,
-                                    fontWeight: FontWeight.w700)),
-                            const SizedBox(height: 6),
-                            Text(description,
-                                style: const TextStyle(
-                                    color: Color(0xFF475467),
-                                    fontSize: 12,
-                                    height: 1.7)),
-                            const SizedBox(height: 10),
-                            Align(
-                                alignment: AlignmentDirectional.centerStart,
-                                child: Text(
-                                    _opening
-                                        ? 'جارٍ فتح الإعدادات…'
-                                        : needsRetry
-                                            ? 'إعادة التحقق'
-                                            : disabled
-                                                ? 'فتح إعدادات الموقع'
-                                                : 'فتح إعدادات التطبيق',
-                                    style: const TextStyle(
-                                        color: navy,
-                                        fontSize: 13,
-                                        fontWeight: FontWeight.w700))),
-                          ])),
-                      const SizedBox(width: 6),
-                      const Icon(Icons.chevron_left_rounded,
-                          textDirection: TextDirection.ltr,
-                          color: navy,
-                          size: 18),
-                    ])),
-          )),
+        color: Colors.transparent,
+        child: InkWell(
+          onTap: _opening ? null : showDisclosure,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+            child: Row(
+              children: [
+                Icon(
+                  disabled
+                      ? Icons.location_off_outlined
+                      : Icons.location_on_outlined,
+                  color: navy,
+                  size: 18,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: navy,
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  actionLabel,
+                  style: const TextStyle(
+                    color: navy,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(width: 2),
+                const Icon(
+                  Icons.chevron_left_rounded,
+                  textDirection: TextDirection.ltr,
+                  color: navy,
+                  size: 16,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
